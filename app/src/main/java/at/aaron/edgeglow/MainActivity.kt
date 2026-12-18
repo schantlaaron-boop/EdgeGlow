@@ -1,0 +1,627 @@
+package at.aaron.edgeglow
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+
+class MainActivity : Activity() {
+
+    private lateinit var cfg: GlowConfig
+    private lateinit var scroll: ScrollView
+    private lateinit var content: LinearLayout
+    private var preview: EdgeGlowView? = null
+    private var insetTop = 0
+    private var insetBottom = 0
+
+    // ------------------------------------------------------------ Farben der Oberfläche
+    private val bg = Color.parseColor("#08080C")
+    private val cardBg = Color.parseColor("#15151D")
+    private val cardStroke = Color.parseColor("#22222E")
+    private val textMain = Color.parseColor("#F2F2F7")
+    private val textDim = Color.parseColor("#9A9AAE")
+    private val accent = Color.parseColor("#B388FF")
+    private val ok = Color.parseColor("#4CE38A")
+    private val warn = Color.parseColor("#FFB547")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        cfg = GlowConfig.load(this)
+
+        scroll = ScrollView(this).apply {
+            setBackgroundColor(bg)
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        scroll.setOnApplyWindowInsetsListener { _, insets ->
+            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            insetTop = b.top
+            insetBottom = b.bottom
+            applyPadding()
+            insets
+        }
+        setContentView(scroll)
+        buildUi()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        cfg = GlowConfig.load(this)
+        buildUi()
+    }
+
+    private fun applyPadding() {
+        content.setPadding(dp(16), insetTop + dp(12), dp(16), insetBottom + dp(28))
+    }
+
+    // ------------------------------------------------------------ Aufbau
+
+    private fun buildUi() {
+        val y = scroll.scrollY
+        content.removeAllViews()
+        preview = null
+        applyPadding()
+
+        content.addView(header())
+        content.addView(statusCard())
+        content.addView(previewCard())
+        content.addView(presetCard())
+        content.addView(styleCard())
+        content.addView(shapeCard())
+        content.addView(animationCard())
+        content.addView(tipsCard())
+        content.addView(text("EdgeGlow • made for Oppo Find X9 Pro", 12f, textDim).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        })
+
+        scroll.post { scroll.scrollTo(0, y) }
+    }
+
+    private fun header(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(8), dp(6), dp(14))
+        }
+        val title = text("EdgeGlow", 34f, Color.WHITE, bold = true)
+        val w = title.paint.measureText("EdgeGlow")
+        title.paint.shader = LinearGradient(
+            0f, 0f, w, 0f,
+            intArrayOf(Color.parseColor("#FF4FD8"), Color.parseColor("#8E5CFF"), Color.parseColor("#3FA9FF"), Color.parseColor("#FF9F43")),
+            null, Shader.TileMode.CLAMP
+        )
+        box.addView(title)
+        box.addView(text("Leuchtender Bildschirmrand – dauerhaft, wie Siri & Gemini.", 14f, textDim))
+        return box
+    }
+
+    private fun statusCard(): View {
+        val card = card()
+        val running = GlowService.isRunning
+        if (running) {
+            card.addView(text("● Dienst aktiv", 16f, ok, bold = true))
+            card.addView(text("Der Rand läuft systemweit über allen Apps und startet nach einem Neustart automatisch.", 13f, textDim).apply {
+                setPadding(0, dp(4), 0, dp(12))
+            })
+            card.addView(switchRow("Rand anzeigen", null, cfg.enabled) { on -> update { copy(enabled = on) } })
+        } else {
+            card.addView(text("● Dienst ist aus", 16f, warn, bold = true))
+            card.addView(text(
+                "Damit der Rand über allem (auch Statusleiste & Sperrbildschirm) liegt, braucht EdgeGlow die Bedienungshilfe-Berechtigung. Es werden keine Inhalte gelesen.",
+                13f, textDim
+            ).apply { setPadding(0, dp(4), 0, dp(12)) })
+            card.addView(button("1. Bedienungshilfen öffnen", filled = true) {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            })
+            card.addView(text(
+                "Dort: Heruntergeladene Apps → EdgeGlow → einschalten.\n\nIst der Schalter ausgegraut („Eingeschränkte Einstellung“)? Dann:",
+                13f, textDim
+            ).apply { setPadding(0, dp(10), 0, dp(10)) })
+            card.addView(button("2. App-Info öffnen", filled = false) {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            })
+            card.addView(text(
+                "Oben rechts ⋮ → „Eingeschränkte Einstellungen zulassen“, danach Schritt 1 wiederholen.",
+                13f, textDim
+            ).apply { setPadding(0, dp(10), 0, 0) })
+        }
+        return card
+    }
+
+    private fun previewCard(): View {
+        val card = card()
+        card.addView(sectionTitle("Vorschau"))
+        val frame = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.BLACK)
+                cornerRadius = dp(26).toFloat()
+            }
+            clipToOutline = true
+        }
+        val pv = EdgeGlowView(this)
+        frame.addView(pv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        frame.addView(text("12:45", 28f, Color.parseColor("#55FFFFFF"), bold = true).apply {
+            gravity = Gravity.CENTER
+        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        card.addView(frame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(170)).apply {
+            topMargin = dp(10)
+        })
+        preview = pv
+        refreshPreview()
+        return card
+    }
+
+    private fun refreshPreview() {
+        preview?.applyConfig(cfg.copy(enabled = true, cornerRadius = 26))
+    }
+
+    private fun presetCard(): View {
+        val card = card()
+        card.addView(sectionTitle("Looks"))
+        val hs = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (p in Presets.all) {
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(6), dp(8), dp(6), dp(4))
+                setOnClickListener {
+                    update(rebuild = true) { copy(mode = p.mode, colors = p.colors, breathe = p.breathe, enabled = true) }
+                }
+            }
+            val active = cfg.mode == p.mode && cfg.colors == p.colors
+            val dot = View(this).apply {
+                background = presetDrawable(p).apply {
+                    setStroke(dp(if (active) 3 else 1), if (active) Color.WHITE else cardStroke)
+                }
+            }
+            chip.addView(dot, LinearLayout.LayoutParams(dp(54), dp(54)))
+            chip.addView(text(p.name, 12f, if (active) Color.WHITE else textDim, bold = active).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            })
+            row.addView(chip)
+        }
+        hs.addView(row)
+        card.addView(hs)
+        return card
+    }
+
+    private fun presetDrawable(p: Preset): GradientDrawable {
+        val cols = if (p.mode == GlowMode.RAINBOW) {
+            IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f)) }
+        } else (p.colors + p.colors.first()).toIntArray()
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (cols.size >= 2) {
+                gradientType = GradientDrawable.SWEEP_GRADIENT
+                colors = cols
+            } else setColor(cols[0])
+        }
+    }
+
+    private fun styleCard(): View {
+        val card = card()
+        card.addView(sectionTitle("Modus"))
+
+        val modes = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        for (m in GlowMode.entries) {
+            val sel = m == cfg.mode
+            val b = text(m.label, 13f, if (sel) Color.BLACK else textMain, bold = sel).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (sel) accent else Color.parseColor("#1F1F2A"))
+                }
+                setOnClickListener { update(rebuild = true) { copy(mode = m) } }
+            }
+            modes.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(3); marginEnd = dp(3)
+            })
+        }
+        card.addView(modes)
+
+        card.addView(text(
+            when (cfg.mode) {
+                GlowMode.SOLID -> "Eine Farbe rundherum."
+                GlowMode.GRADIENT -> "Deine Farben fließen um den Rand – wie bei Siri."
+                GlowMode.RAINBOW -> "Volles RGB-Spektrum, das sich dreht. Farben unten werden ignoriert."
+                GlowMode.CYCLE -> "Der ganze Rand wechselt nacheinander durch deine Farben (eine Farbe = Regenbogen-Wechsel)."
+            }, 12f, textDim
+        ).apply { setPadding(dp(4), dp(6), dp(4), dp(10)) })
+
+        card.addView(sectionTitle("Farben"))
+        val swatches = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        cfg.colors.forEachIndexed { i, c ->
+            val sw = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(c)
+                    setStroke(dp(2), Color.parseColor("#33FFFFFF"))
+                }
+                setOnClickListener { showColorPicker(i) }
+            }
+            swatches.addView(sw, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) })
+        }
+        if (cfg.colors.size < 6) {
+            val add = text("+", 22f, textMain).apply {
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#1F1F2A"))
+                    setStroke(dp(1), cardStroke)
+                }
+                setOnClickListener { showColorPicker(-1) }
+            }
+            swatches.addView(add, LinearLayout.LayoutParams(dp(42), dp(42)))
+        }
+        card.addView(swatches)
+        card.addView(text("Tippen zum Ändern • bis zu 6 Farben", 12f, textDim).apply { setPadding(dp(2), dp(4), 0, 0) })
+        return card
+    }
+
+    private fun shapeCard(): View {
+        val card = card()
+        card.addView(sectionTitle("Aussehen"))
+        card.addView(sliderRow("Liniendicke", 0, 30, cfg.thickness, { "$it dp" }) { v -> update { copy(thickness = v) } })
+        card.addView(sliderRow("Leuchten – Größe", 0, 60, cfg.glowSize, { "$it dp" }) { v -> update { copy(glowSize = v) } })
+        card.addView(sliderRow("Leuchten – Stärke", 0, 100, cfg.glowStrength, { "$it %" }) { v -> update { copy(glowStrength = v) } })
+        card.addView(sliderRow("Deckkraft", 5, 100, cfg.opacity, { "$it %" }) { v -> update { copy(opacity = v) } })
+        // 0 = automatisch (Display-Ecken), sonst Wert-1 dp
+        card.addView(sliderRow("Eckenradius", 0, 81, cfg.cornerRadius + 1, { if (it == 0) "Auto" else "${it - 1} dp" }) { v ->
+            update { copy(cornerRadius = v - 1) }
+        })
+        return card
+    }
+
+    private val fpsSteps = intArrayOf(30, 60, 90, 120)
+
+    private fun animationCard(): View {
+        val card = card()
+        card.addView(sectionTitle("Animation"))
+        card.addView(sliderRow("Geschwindigkeit", 0, 100, cfg.speed, { if (it == 0) "Stillstand" else "$it %" }) { v ->
+            update { copy(speed = v) }
+        })
+        val fpsIndex = fpsSteps.indexOfFirst { it >= cfg.fps }.let { if (it < 0) fpsSteps.size - 1 else it }
+        card.addView(sliderRow("Bildrate", 0, fpsSteps.size - 1, fpsIndex, { "${fpsSteps[it]} fps" }) { v ->
+            update { copy(fps = fpsSteps[v]) }
+        })
+        card.addView(switchRow("Pulsieren", "Rand atmet langsam ein und aus", cfg.breathe) { on ->
+            update { copy(breathe = on) }
+        })
+        return card
+    }
+
+    private fun tipsCard(): View {
+        val card = card()
+        card.addView(sectionTitle("Dauerhaft auf ColorOS"))
+        val pm = getSystemService(PowerManager::class.java)
+        val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        card.addView(text(
+            "ColorOS beendet gerne Hintergrund-Apps. Damit der Rand immer bleibt:\n" +
+                "• Akku-Optimierung für EdgeGlow ausschalten\n" +
+                "• App-Info → Akkunutzung → „Hintergrundaktivität erlauben“\n" +
+                "• Optional: Kachel „EdgeGlow“ in die Schnelleinstellungen ziehen",
+            13f, textDim
+        ).apply { setPadding(0, dp(6), 0, dp(12)) })
+        if (ignoring) {
+            card.addView(text("✓ Akku-Optimierung ist aus", 13f, ok, bold = true))
+        } else {
+            card.addView(button("Akku-Optimierung ausschalten", filled = false) {
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                } catch (e: Exception) {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            })
+        }
+        return card
+    }
+
+    // ------------------------------------------------------------ Speichern
+
+    private fun update(rebuild: Boolean = false, block: GlowConfig.() -> GlowConfig) {
+        cfg = cfg.block()
+        cfg.save(this)
+        if (rebuild) buildUi() else refreshPreview()
+    }
+
+    // ------------------------------------------------------------ Farbwähler
+
+    private fun showColorPicker(index: Int) {
+        val start = if (index >= 0) cfg.colors[index] else Color.parseColor("#FF4FD8")
+        val hsv = FloatArray(3)
+        Color.colorToHSV(start, hsv)
+        var current = start
+        var syncing = false
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(6))
+        }
+        val swatch = View(this)
+        val swatchBg = GradientDrawable().apply {
+            cornerRadius = dp(18).toFloat()
+            setColor(start)
+        }
+        swatch.background = swatchBg
+        root.addView(swatch, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)))
+
+        val hex = EditText(this).apply {
+            setText(GlowConfig.toHex(start))
+            setTextColor(textMain)
+            textSize = 18f
+            typeface = Typeface.MONOSPACE
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            filters = arrayOf(InputFilter.LengthFilter(7))
+            gravity = Gravity.CENTER
+            backgroundTintList = ColorStateList.valueOf(accent)
+        }
+        root.addView(hex, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+
+        val hueBar = seekBar(0, 360, hsv[0].toInt())
+        hueBar.progressDrawable = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f)) }
+        ).apply { cornerRadius = dp(6).toFloat() }
+        hueBar.progressTintList = null
+        hueBar.progressBackgroundTintList = null
+        hueBar.minHeight = dp(10)
+        hueBar.maxHeight = dp(10)
+        val satBar = seekBar(0, 100, (hsv[1] * 100).toInt())
+        val valBar = seekBar(0, 100, (hsv[2] * 100).toInt())
+
+        fun refreshSwatch() {
+            swatchBg.setColor(current)
+        }
+
+        val listener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || syncing) return
+                current = Color.HSVToColor(
+                    floatArrayOf(hueBar.progress.toFloat(), satBar.progress / 100f, valBar.progress / 100f)
+                )
+                refreshSwatch()
+                syncing = true
+                hex.setText(GlowConfig.toHex(current))
+                hex.setSelection(hex.text.length)
+                syncing = false
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        }
+        hueBar.setOnSeekBarChangeListener(listener)
+        satBar.setOnSeekBarChangeListener(listener)
+        valBar.setOnSeekBarChangeListener(listener)
+
+        hex.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (syncing) return
+                var t = s?.toString()?.trim() ?: return
+                if (!t.startsWith("#")) t = "#$t"
+                if (t.length != 7) return
+                val c = try {
+                    Color.parseColor(t)
+                } catch (e: IllegalArgumentException) {
+                    return
+                }
+                current = c
+                refreshSwatch()
+                val h = FloatArray(3)
+                Color.colorToHSV(c, h)
+                syncing = true
+                hueBar.progress = h[0].toInt()
+                satBar.progress = (h[1] * 100).toInt()
+                valBar.progress = (h[2] * 100).toInt()
+                syncing = false
+            }
+        })
+
+        root.addView(label("Farbton"))
+        root.addView(hueBar)
+        root.addView(label("Sättigung"))
+        root.addView(satBar)
+        root.addView(label("Helligkeit"))
+        root.addView(valBar)
+
+        // Schnellauswahl
+        val quick = listOf(
+            "#FF0000", "#FF6D00", "#FFD600", "#00E676", "#00E5FF", "#2979FF",
+            "#651FFF", "#D500F9", "#FF4081", "#FFFFFF"
+        )
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14), 0, dp(6))
+        }
+        for (q in quick) {
+            val qc = Color.parseColor(q)
+            val v = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(qc)
+                }
+                setOnClickListener { hex.setText(q) }
+            }
+            quickRow.addView(v, LinearLayout.LayoutParams(0, dp(24), 1f).apply {
+                marginStart = dp(3); marginEnd = dp(3)
+            })
+        }
+        root.addView(quickRow)
+
+        val builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle(if (index >= 0) "Farbe ändern" else "Farbe hinzufügen")
+            .setView(ScrollView(this).apply { addView(root) })
+            .setPositiveButton("OK") { _, _ ->
+                val list = cfg.colors.toMutableList()
+                if (index >= 0) list[index] = current else list.add(current)
+                update(rebuild = true) { copy(colors = list) }
+            }
+            .setNegativeButton("Abbrechen", null)
+        if (index >= 0 && cfg.colors.size > 1) {
+            builder.setNeutralButton("Löschen") { _, _ ->
+                val list = cfg.colors.toMutableList()
+                list.removeAt(index)
+                update(rebuild = true) { copy(colors = list) }
+            }
+        }
+        builder.show()
+    }
+
+    // ------------------------------------------------------------ UI-Bausteine
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun text(s: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            text = s
+            textSize = sizeSp
+            setTextColor(color)
+            if (bold) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setLineSpacing(0f, 1.15f)
+        }
+
+    private fun label(s: String): TextView = text(s, 13f, textDim).apply { setPadding(0, dp(12), 0, dp(4)) }
+
+    private fun sectionTitle(s: String): TextView = text(s.uppercase(), 12f, accent, bold = true).apply {
+        letterSpacing = 0.12f
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(cardBg)
+            setStroke(dp(1), cardStroke)
+        }
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12) }
+    }
+
+    private fun button(s: String, filled: Boolean, onClick: () -> Unit): TextView =
+        text(s, 15f, if (filled) Color.BLACK else textMain, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                if (filled) setColor(accent) else {
+                    setColor(Color.parseColor("#1F1F2A"))
+                    setStroke(dp(1), accent)
+                }
+            }
+            setOnClickListener { onClick() }
+        }
+
+    private fun seekBar(min: Int, max: Int, value: Int): SeekBar = SeekBar(this).apply {
+        this.min = min
+        this.max = max
+        progress = value.coerceIn(min, max)
+        progressTintList = ColorStateList.valueOf(accent)
+        thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#3A3A4A"))
+        setPadding(dp(8), dp(10), dp(8), dp(10))
+    }
+
+    private fun sliderRow(
+        title: String,
+        min: Int,
+        max: Int,
+        value: Int,
+        format: (Int) -> String,
+        onChange: (Int) -> Unit,
+    ): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        top.addView(text(title, 15f, textMain), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val valueText = text(format(value.coerceIn(min, max)), 14f, accent, bold = true)
+        top.addView(valueText)
+        box.addView(top)
+        val sb = seekBar(min, max, value)
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                valueText.text = format(progress)
+                if (fromUser) onChange(progress)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        box.addView(sb)
+        return box
+    }
+
+    @Suppress("UseSwitchCompatOrMaterialCode")
+    private fun switchRow(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(text(title, 15f, textMain))
+        if (sub != null) texts.addView(text(sub, 12f, textDim))
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sw = Switch(this).apply {
+            isChecked = checked
+            thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(Color.WHITE, Color.parseColor("#B0B0C0"))
+            )
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(accent, Color.parseColor("#3A3A4A"))
+            )
+            setOnCheckedChangeListener { _, on -> onChange(on) }
+        }
+        row.addView(sw)
+        row.setOnClickListener { sw.toggle() }
+        return row
+    }
+}
