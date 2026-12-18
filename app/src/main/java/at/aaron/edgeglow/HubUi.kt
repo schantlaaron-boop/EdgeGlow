@@ -78,7 +78,7 @@ object HubUi {
 /** Kleine gezeichnete Bilder für die Kacheln (keine Bilddateien nötig, gestochen scharf). */
 class TileArt(ctx: Context, private val kind: Kind) : View(ctx) {
 
-    enum class Kind { BORDER, NOTIFY, ISLAND, CHARGE, AURA, MORE }
+    enum class Kind { BORDER, NOTIFY, ISLAND, CHARGE, AURA, HORIZON, MORE }
 
     private val d = ctx.resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -187,6 +187,45 @@ class TileArt(ctx: Context, private val kind: Kind) : View(ctx) {
                     c.drawCircle(x, y, rr, p)
                 }
                 p.shader = null
+                c.restore()
+            }
+            Kind.HORIZON -> {
+                val r = phoneRect()
+                c.save()
+                val clip = android.graphics.Path().apply { addRoundRect(r, 9 * d, 9 * d, android.graphics.Path.Direction.CW) }
+                c.clipPath(clip)
+                p.reset(); p.isAntiAlias = true
+                p.shader = android.graphics.LinearGradient(
+                    0f, r.top, 0f, r.top + r.height() * 0.6f,
+                    Color.parseColor("#4F4FEA"), Color.parseColor("#A35CF5"), Shader.TileMode.CLAMP
+                )
+                c.drawRect(r, p)
+                p.shader = null
+                fun hillPath(y0: Float, peakX: Float, peakY: Float, y1: Float) = android.graphics.Path().apply {
+                    moveTo(r.left, r.top + r.height() * y0)
+                    quadTo(r.left + r.width() * peakX, r.top + r.height() * peakY, r.right, r.top + r.height() * y1)
+                    lineTo(r.right, r.bottom); lineTo(r.left, r.bottom); close()
+                }
+                p.color = Color.parseColor("#4A6648")
+                c.drawPath(hillPath(0.62f, 0.45f, 0.42f, 0.6f), p)
+                p.color = Color.parseColor("#B3A6FF"); p.alpha = 150
+                c.drawRect(r.left, r.top + r.height() * 0.6f, r.right, r.top + r.height() * 0.66f, p)
+                p.alpha = 255
+                p.color = Color.parseColor("#4B7A3C")
+                c.drawPath(hillPath(0.78f, 0.6f, 0.58f, 0.66f), p)
+                p.color = Color.parseColor("#5E8A3E")
+                c.drawPath(hillPath(0.86f, 0.5f, 0.82f, 0.88f), p)
+                p.color = Color.parseColor("#2E4A26")
+                c.drawCircle(r.left + r.width() * 0.3f, r.top + r.height() * 0.7f, 3.5f * d, p)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 1.2f * d
+                p.color = Color.parseColor("#EDE2FF")
+                c.drawPath(android.graphics.Path().apply {
+                    moveTo(r.right, r.top + r.height() * 0.95f)
+                    cubicTo(r.left + r.width() * 0.5f, r.top + r.height() * 0.85f,
+                        r.left + r.width() * 0.3f, r.top + r.height() * 0.72f,
+                        r.left + r.width() * 0.65f, r.top + r.height() * 0.62f)
+                }, p)
                 c.restore()
             }
             Kind.MORE -> {

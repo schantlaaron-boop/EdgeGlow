@@ -12,6 +12,7 @@
     <!-- Damit der Hub sieht, ob die Hintergrund-Apps installiert sind -->
     <queries>
         <package android:name="at.aaron.aurawall" />
+        <package android:name="at.aaron.horizon" />
     </queries>
 
     <application

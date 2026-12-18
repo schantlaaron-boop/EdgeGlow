@@ -31,6 +31,7 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk ScharfersHub.apk
           cp wallpaper/build/outputs/apk/release/wallpaper-release.apk Aura.apk
+          cp horizon/build/outputs/apk/release/horizon-release.apk Horizont.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -38,6 +39,7 @@ jobs:
           path: |
             ScharfersHub.apk
             Aura.apk
+            Horizont.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -48,6 +50,7 @@ jobs:
           files: |
             ScharfersHub.apk
             Aura.apk
+            Horizont.apk
           make_latest: true
 
       - name: Report build status
@@ -55,7 +58,7 @@ jobs:
         run: |
           mkdir -p /tmp/s
           tail -n 400 build.log > /tmp/s/build.log 2>/dev/null || echo "no log" > /tmp/s/build.log
-          cp ScharfersHub.apk Aura.apk /tmp/s/ 2>/dev/null || true
+          cp ScharfersHub.apk Aura.apk Horizont.apk /tmp/s/ 2>/dev/null || true
           echo "run=${{ github.run_number }} sha=${{ github.sha }} result=${{ job.status }}" > /tmp/s/status.txt
           cd /tmp/s
           git init -q
