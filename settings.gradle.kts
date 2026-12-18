@@ -14,6 +14,3 @@ dependencyResolutionManagement {
 }
 rootProject.name = "EdgeGlow"
 include(":app")
-include(":wallpaper")
-include(":horizon")
-include(":liminal")

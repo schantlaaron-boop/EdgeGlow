@@ -24,13 +24,6 @@ class HubActivity : Activity() {
     private lateinit var content: LinearLayout
     private var insetTop = 0
     private var insetBottom = 0
-    private val wallpaperStates = HashMap<String, InstallState>()
-    private var receiverRegistered = false
-
-    private val changedReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) = refreshWallpaperStates()
-    }
-
     private fun dp(v: Int) = HubUi.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,43 +49,13 @@ class HubActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!receiverRegistered) {
-            val f = IntentFilter(InstallResultReceiver.ACTION_CHANGED)
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(changedReceiver, f, Context.RECEIVER_NOT_EXPORTED)
-            else registerReceiver(changedReceiver, f)
-            receiverRegistered = true
-        }
         buildUi()
-        refreshWallpaperStates()
-    }
-
-    override fun onPause() {
-        super.onPause()
-        if (receiverRegistered) {
-            try {
-                unregisterReceiver(changedReceiver)
-            } catch (e: Exception) {
-            }
-            receiverRegistered = false
-        }
     }
 
     private fun applyPadding() {
         scroll.setPadding(0, insetTop, 0, 0)
         scroll.clipToPadding = true
         content.setPadding(dp(16), dp(10), dp(16), insetBottom + dp(28))
-    }
-
-    private fun refreshWallpaperStates() {
-        val ctx = applicationContext
-        Thread {
-            val result = WallpaperCatalog.all.associate { it.packageName to WallpaperInstaller.state(ctx, it) }
-            runOnUiThread {
-                wallpaperStates.clear()
-                wallpaperStates.putAll(result)
-                if (!isFinishing) buildUi()
-            }
-        }.start()
     }
 
     // ------------------------------------------------------------ Aufbau
@@ -102,7 +65,7 @@ class HubActivity : Activity() {
         content.removeAllViews()
         applyPadding()
 
-        content.addView(HubUi.header(this, "Scharfers Hub", "Deine Tools & Hintergründe", null))
+        content.addView(HubUi.header(this, "Scharfers Hub", "Deine Tools", null))
 
         content.addView(HubUi.sectionLabel(this, "Funktionen"))
         val cfg = GlowConfig.load(this)
@@ -112,46 +75,13 @@ class HubActivity : Activity() {
             cfg.enabled -> "● An" to HubUi.OK
             else -> "Aus" to HubUi.DIM
         }
-        val features = listOf(
+        addGrid(listOf(
             tile("Bildschirmrand", borderStatus.first, borderStatus.second, TileArt.Kind.BORDER) {
                 startActivity(Intent(this, EdgeGlowActivity::class.java))
-            },
-            tile("Benachrichtigungs-Glow", "Bald", HubUi.DIM, TileArt.Kind.NOTIFY, dimmed = true) { soon() },
-            tile("Dynamic Island", "Bald", HubUi.DIM, TileArt.Kind.ISLAND, dimmed = true) { soon() },
-            tile("Lade-Animation", "Bald", HubUi.DIM, TileArt.Kind.CHARGE, dimmed = true) { soon() },
-        )
-        addGrid(features)
-
-        content.addView(HubUi.sectionLabel(this, "Live-Hintergründe"))
-        val walls = WallpaperCatalog.all.map { app ->
-            val st = wallpaperStates[app.packageName]
-            val (label, color) = when (st) {
-                InstallState.INSTALLED -> "Installiert · Öffnen" to HubUi.OK
-                InstallState.UPDATE -> "Update verfügbar" to HubUi.ACCENT
-                InstallState.NOT_INSTALLED -> "Tippen zum Installieren" to HubUi.WARN
-                null -> "…" to HubUi.DIM
             }
-            tile(app.title, label, color, app.art) {
-                when (wallpaperStates[app.packageName]) {
-                    InstallState.INSTALLED -> WallpaperInstaller.open(this, app)
-                    InstallState.UPDATE, InstallState.NOT_INSTALLED -> WallpaperInstaller.install(this, app)
-                    null -> {}
-                }
-            }
-        } + tile("Mehr kommen", "Bald", HubUi.DIM, TileArt.Kind.MORE, dimmed = true) { soon() }
-        addGrid(walls)
-
-        content.addView(HubUi.text(
-            this,
-            "Hintergründe werden direkt aus dem Hub installiert. Danach in der jeweiligen App „Als Hintergrund festlegen“ tippen.",
-            12f, HubUi.DIM
-        ).apply { setPadding(dp(4), dp(14), dp(4), 0) })
+        ))
 
         scroll.post { scroll.scrollTo(0, y) }
-    }
-
-    private fun soon() {
-        Toast.makeText(this, "Kommt bald 👀", Toast.LENGTH_SHORT).show()
     }
 
     private fun addGrid(tiles: List<View>) {
