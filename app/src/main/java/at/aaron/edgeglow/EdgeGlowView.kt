@@ -44,6 +44,7 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
     private var running = false
     private var paused = false
 
+    private var drawErrorLogged = false
     private var frameAlpha = 1f
     private var cycleColor = Color.WHITE
 
@@ -62,7 +63,14 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
         }
 
         override fun onDraw(canvas: Canvas) {
-            drawLayer(canvas, glow)
+            try {
+                drawLayer(canvas, glow)
+            } catch (e: Throwable) {
+                if (!drawErrorLogged) {
+                    drawErrorLogged = true
+                    CrashLog.write(context, "Zeichnen", e)
+                }
+            }
         }
     }
 

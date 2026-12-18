@@ -91,6 +91,7 @@ class MainActivity : Activity() {
 
         content.addView(header())
         content.addView(statusCard())
+        CrashLog.read(this)?.let { content.addView(errorCard(it)) }
         content.addView(previewCard())
         content.addView(presetCard())
         content.addView(styleCard())
@@ -152,6 +153,37 @@ class MainActivity : Activity() {
                 13f, textDim
             ).apply { setPadding(0, dp(10), 0, 0) })
         }
+        return card
+    }
+
+    private fun errorCard(log: String): View {
+        val card = card()
+        card.addView(text("⚠ Fehlerprotokoll", 16f, warn, bold = true))
+        card.addView(text("Mach einen Screenshot davon oder tippe auf Kopieren und schick es dem Entwickler.", 13f, textDim).apply {
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        card.addView(text(log.take(2500), 11f, textMain).apply {
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#0E0E14"))
+            }
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        row.addView(button("Kopieren", filled = true) {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("EdgeGlow Fehler", log))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        row.addView(button("Löschen", filled = false) {
+            CrashLog.clear(this)
+            buildUi()
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        card.addView(row)
         return card
     }
 

@@ -38,6 +38,14 @@ class GlowService : AccessibilityService(), SharedPreferences.OnSharedPreference
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        try {
+            setup()
+        } catch (e: Throwable) {
+            CrashLog.write(this, "Dienst-Start", e)
+        }
+    }
+
+    private fun setup() {
         windowManager = getSystemService(WindowManager::class.java)
         prefs = GlowConfig.prefs(this).also { it.registerOnSharedPreferenceChangeListener(this) }
 
@@ -62,6 +70,14 @@ class GlowService : AccessibilityService(), SharedPreferences.OnSharedPreference
     }
 
     private fun refresh() {
+        try {
+            refreshInner()
+        } catch (e: Throwable) {
+            CrashLog.write(this, "Rand aktualisieren", e)
+        }
+    }
+
+    private fun refreshInner() {
         val cfg = GlowConfig.load(this)
         if (cfg.enabled) {
             val v = glowView ?: attachOverlay() ?: return
@@ -97,6 +113,7 @@ class GlowService : AccessibilityService(), SharedPreferences.OnSharedPreference
             glowView = view
             view
         } catch (e: Exception) {
+            CrashLog.write(this, "Overlay hinzufügen", e)
             null
         }
     }
