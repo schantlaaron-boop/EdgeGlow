@@ -13,22 +13,46 @@ import java.io.File
 /** Einstellungen der Zusatz-Module (prozessübergreifend lesbar, wie GlowConfig). */
 data class ModuleConfig(
     val ringEnabled: Boolean = false,
-    val ringThickness: Int = 3,     // dp
-    val ringGap: Int = 3,           // dp Abstand zur Kamera
+    val ringThickHalf: Int = 3,     // halbe dp (3 = 1,5 dp)
+    val ringGapHalf: Int = 3,       // halbe dp Abstand zur Kamera
+    val ringOffX: Int = 0,          // halbe dp Feinjustierung
+    val ringOffY: Int = 0,
+    val ringColor: String = "battery", // battery | white | accent | rainbow
+    val ringPercent: Boolean = false,
+    val ringHideLandscape: Boolean = true,
+    val ringChargeAnim: Boolean = true,
+    val ringLowPulse: Boolean = true,
     val ringOnlyCharging: Boolean = false,
     val rotateEnabled: Boolean = false,
     val rotateApps: Set<String> = emptySet(),
     val batteryLog: Boolean = true,
+    val chargeAlarm: Boolean = false,
+    val chargeAlarmLevel: Int = 80,
+    val lowAlarm: Boolean = false,
+    val lowAlarmLevel: Int = 20,
 ) {
+    val batteryAlarms: Boolean get() = chargeAlarm || lowAlarm
+
     fun save(ctx: Context) {
         prefs(ctx).edit()
             .putBoolean("ring", ringEnabled)
-            .putInt("ring_thick", ringThickness)
-            .putInt("ring_gap", ringGap)
+            .putInt("ring_thick_h", ringThickHalf)
+            .putInt("ring_gap_h", ringGapHalf)
+            .putInt("ring_off_x", ringOffX)
+            .putInt("ring_off_y", ringOffY)
+            .putString("ring_color", ringColor)
+            .putBoolean("ring_percent", ringPercent)
+            .putBoolean("ring_hide_land", ringHideLandscape)
+            .putBoolean("ring_charge_anim", ringChargeAnim)
+            .putBoolean("ring_low_pulse", ringLowPulse)
             .putBoolean("ring_charging", ringOnlyCharging)
             .putBoolean("rotate", rotateEnabled)
             .putStringSet("rotate_apps", rotateApps)
             .putBoolean("battery_log", batteryLog)
+            .putBoolean("charge_alarm", chargeAlarm)
+            .putInt("charge_alarm_lvl", chargeAlarmLevel)
+            .putBoolean("low_alarm", lowAlarm)
+            .putInt("low_alarm_lvl", lowAlarmLevel)
             .commit()
     }
 
@@ -42,12 +66,23 @@ data class ModuleConfig(
             val d = ModuleConfig()
             return ModuleConfig(
                 ringEnabled = p.getBoolean("ring", d.ringEnabled),
-                ringThickness = p.getInt("ring_thick", d.ringThickness),
-                ringGap = p.getInt("ring_gap", d.ringGap),
+                ringThickHalf = p.getInt("ring_thick_h", d.ringThickHalf),
+                ringGapHalf = p.getInt("ring_gap_h", d.ringGapHalf),
+                ringOffX = p.getInt("ring_off_x", d.ringOffX),
+                ringOffY = p.getInt("ring_off_y", d.ringOffY),
+                ringColor = p.getString("ring_color", d.ringColor) ?: d.ringColor,
+                ringPercent = p.getBoolean("ring_percent", d.ringPercent),
+                ringHideLandscape = p.getBoolean("ring_hide_land", d.ringHideLandscape),
+                ringChargeAnim = p.getBoolean("ring_charge_anim", d.ringChargeAnim),
+                ringLowPulse = p.getBoolean("ring_low_pulse", d.ringLowPulse),
                 ringOnlyCharging = p.getBoolean("ring_charging", d.ringOnlyCharging),
                 rotateEnabled = p.getBoolean("rotate", d.rotateEnabled),
                 rotateApps = HashSet(p.getStringSet("rotate_apps", emptySet()) ?: emptySet()),
                 batteryLog = p.getBoolean("battery_log", d.batteryLog),
+                chargeAlarm = p.getBoolean("charge_alarm", d.chargeAlarm),
+                chargeAlarmLevel = p.getInt("charge_alarm_lvl", d.chargeAlarmLevel),
+                lowAlarm = p.getBoolean("low_alarm", d.lowAlarm),
+                lowAlarmLevel = p.getInt("low_alarm_lvl", d.lowAlarmLevel),
             )
         }
     }

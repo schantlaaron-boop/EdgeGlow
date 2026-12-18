@@ -59,6 +59,8 @@ data class GlowConfig(
     val engine: Engine = Engine.OVERLAY,
     /** Akkusparen: max. 30 fps und Animation stoppen, wenn der System-Energiesparmodus an ist. */
     val eco: Boolean = true,
+    /** Im Querformat (Videos, Spiele) ausblenden. */
+    val hideLandscape: Boolean = false,
 ) {
     val isAnimated: Boolean
         get() = !calibrate && (breathe || (speed > 0 && mode != GlowMode.SOLID))
@@ -83,6 +85,7 @@ data class GlowConfig(
             .putInt(K_FPS, fps)
             .putString(K_ENGINE, engine.name)
             .putBoolean(K_ECO, eco)
+            .putBoolean(K_HIDE_LAND, hideLandscape)
             .commit()
     }
 
@@ -105,6 +108,7 @@ data class GlowConfig(
         const val K_FPS = "fps"
         const val K_ENGINE = "engine"
         const val K_ECO = "eco"
+        const val K_HIDE_LAND = "hide_landscape"
 
         val DEFAULT_COLORS = listOf(
             0xFFFF4FD8.toInt(), 0xFF8E5CFF.toInt(), 0xFF3FA9FF.toInt(), 0xFFFF9F43.toInt()
@@ -136,6 +140,7 @@ data class GlowConfig(
                 fps = p.getInt(K_FPS, d.fps),
                 engine = Engine.from(p.getString(K_ENGINE, null)),
                 eco = p.getBoolean(K_ECO, d.eco),
+                hideLandscape = p.getBoolean(K_HIDE_LAND, d.hideLandscape),
             )
         }
 

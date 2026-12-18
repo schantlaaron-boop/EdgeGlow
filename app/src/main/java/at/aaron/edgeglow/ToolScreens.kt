@@ -79,7 +79,49 @@ class VolumeActivity : BaseScreen() {
         }
     }
 
+    private val streams = intArrayOf(
+        AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING, AudioManager.STREAM_NOTIFICATION,
+        AudioManager.STREAM_ALARM, AudioManager.STREAM_VOICE_CALL, AudioManager.STREAM_SYSTEM
+    )
+
+    private fun saveProfile(slot: Int) {
+        val vals = streams.joinToString(",") { audio.getStreamVolume(it).toString() }
+        getSharedPreferences("volume_profiles", MODE_PRIVATE).edit()
+            .putString("p$slot", vals).putInt("r$slot", audio.ringerMode).apply()
+        Toast.makeText(this, "Profil gespeichert ✓", Toast.LENGTH_SHORT).show()
+        rebuild()
+    }
+
+    private fun loadProfile(slot: Int) {
+        val p = getSharedPreferences("volume_profiles", MODE_PRIVATE)
+        val vals = p.getString("p$slot", null) ?: return
+        vals.split(",").mapNotNull { it.toIntOrNull() }.forEachIndexed { i, v -> if (i < streams.size) setVol(streams[i], v) }
+        try {
+            audio.ringerMode = p.getInt("r$slot", AudioManager.RINGER_MODE_NORMAL)
+        } catch (e: SecurityException) {
+        }
+        Toast.makeText(this, "Profil geladen ✓", Toast.LENGTH_SHORT).show()
+        rebuild()
+    }
+
     override fun buildContent() {
+        addCard {
+            addView(section("Profile"))
+            val p = getSharedPreferences("volume_profiles", MODE_PRIVATE)
+            val names = listOf("🤫 Leise", "🏠 Normal", "🔊 Laut")
+            names.forEachIndexed { i, n ->
+                val has = p.getString("p$i", null) != null
+                addView(text(n + if (has) "" else "  (leer)", 15f).apply { setPadding(0, dp(10), 0, 0) })
+                addView(row(
+                    button("Laden", filled = has) { if (has) loadProfile(i) },
+                    button("Aktuelles speichern", filled = false) { saveProfile(i) }
+                ))
+            }
+            addView(button("🔇 Alles stumm (außer Wecker)", filled = false) {
+                for (st in streams) if (st != AudioManager.STREAM_ALARM) setVol(st, audio.getStreamMinVolume(st))
+                rebuild()
+            })
+        }
         streamCard("🎵  Medien", AudioManager.STREAM_MUSIC)
         streamCard("🔔  Klingelton", AudioManager.STREAM_RING)
         streamCard("💬  Benachrichtigungen", AudioManager.STREAM_NOTIFICATION)
@@ -133,6 +175,8 @@ class ScreenTimeActivity : BaseScreen() {
     private data class DayStats(val total: Long, val perApp: Map<String, Long>, val unlocks: Int)
 
     private var today: DayStats? = null
+    private var selected = 6 // 0..6, 6 = heute
+    private var dayStarts: List<Long> = emptyList()
     private var week: List<Long>? = null
     private var weekLabels: List<String> = emptyList()
 
@@ -149,19 +193,23 @@ class ScreenTimeActivity : BaseScreen() {
             val cal = Calendar.getInstance()
             cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
             val startToday = cal.timeInMillis
-            val t = stats(startToday, System.currentTimeMillis())
             val days = ArrayList<Long>()
             val labels = ArrayList<String>()
+            val starts = ArrayList<Long>()
+            var sel: DayStats? = null
             val dayNames = arrayOf("So", "Mo", "Di", "Mi", "Do", "Fr", "Sa")
             for (i in 6 downTo 0) {
                 val c = Calendar.getInstance().apply { timeInMillis = startToday; add(Calendar.DAY_OF_YEAR, -i) }
                 val s = c.timeInMillis
                 val e = if (i == 0) System.currentTimeMillis() else s + 24 * 3600_000L
-                days.add(if (i == 0) t.total else stats(s, e).total)
+                val st = stats(s, e)
+                days.add(st.total)
+                starts.add(s)
+                if (6 - i == selected) sel = st
                 labels.add(if (i == 0) "Heute" else dayNames[c.get(Calendar.DAY_OF_WEEK) - 1])
             }
             runOnUiThread {
-                today = t; week = days; weekLabels = labels
+                today = sel; week = days; weekLabels = labels; dayStarts = starts
                 if (!isDestroyed) rebuild()
             }
         }.start()
@@ -223,7 +271,16 @@ class ScreenTimeActivity : BaseScreen() {
             return
         }
         addCard {
-            addView(label("Heute"))
+            val chips = LinearLayout(this@ScreenTimeActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            weekLabels.forEachIndexed { i, l ->
+                chips.addView(chip(l, i == selected) { selected = i; today = null; rebuild(); load() },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+            }
+            addView(android.widget.HorizontalScrollView(this@ScreenTimeActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
+            })
+            addView(label(if (selected == 6) "Heute" else weekLabels.getOrNull(selected) ?: "").apply { setPadding(0, dp(12), 0, 0) })
             addView(text(fmt(t.total), 40f, bold = true))
             addView(infoRow("Entsperrt", "${t.unlocks}×"))
             val w = week
@@ -233,12 +290,13 @@ class ScreenTimeActivity : BaseScreen() {
                 val chart = BarChartView(this@ScreenTimeActivity).apply {
                     values = w.map { it / 3600_000f }
                     labels = weekLabels
+                    highlightIndex = selected
                 }
                 addView(chart, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(150)).apply { topMargin = dp(12) })
             }
         }
         addCard {
-            addView(section("Meistgenutzt heute"))
+            addView(section(if (selected == 6) "Meistgenutzt heute" else "Meistgenutzt an diesem Tag"))
             val top = t.perApp.entries.filter { it.value > 30_000 }.sortedByDescending { it.value }.take(12)
             if (top.isEmpty()) addView(label("Noch nichts los heute."))
             val maxV = top.firstOrNull()?.value ?: 1L
@@ -365,6 +423,27 @@ class MeasureActivity : BaseScreen(), SensorEventListener {
 /** Lineal am linken (cm/mm) und rechten Rand (Zoll). */
 class RulerView(ctx: Context) : View(ctx) {
     var scale = 1f
+    private var markA = -1f
+    private var markB = -1f
+    private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = HubUi.ACCENT; strokeWidth = 2f * ctx.resources.displayMetrics.density }
+    private val markText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textSize = 22 * ctx.resources.displayMetrics.density; textAlign = Paint.Align.CENTER
+    }
+
+    init {
+        setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                when {
+                    markA < 0 -> markA = e.y
+                    markB < 0 -> markB = e.y
+                    else -> { markA = e.y; markB = -1f }
+                }
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                invalidate()
+            }
+            true
+        }
+    }
     private val d = ctx.resources.displayMetrics.density
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 1.2f * d }
     private val num = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 13 * d }
@@ -406,6 +485,22 @@ class RulerView(ctx: Context) : View(ctx) {
         num.color = HubUi.DIM
         c.drawText("cm", 46 * d, height / 2f, num)
         num.color = Color.WHITE
+        // Messpunkte
+        if (markA >= 0) c.drawLine(0f, markA, width.toFloat(), markA, markPaint)
+        if (markB >= 0) c.drawLine(0f, markB, width.toFloat(), markB, markPaint)
+        val mid = width / 2f
+        if (markA >= 0 && markB >= 0) {
+            val mmDist = abs(markB - markA) / pxPerMm
+            val y = (markA + markB) / 2f
+            c.drawText(String.format(Locale.GERMANY, "%.1f cm", mmDist / 10f), mid, y - 4 * d, markText)
+            markText.textSize = 14 * d; markText.color = HubUi.DIM
+            c.drawText(String.format(Locale.GERMANY, "%.2f Zoll", mmDist / 25.4f), mid, y + 18 * d, markText)
+            markText.textSize = 22 * d; markText.color = Color.WHITE
+        } else {
+            markText.textSize = 14 * d; markText.color = HubUi.DIM
+            c.drawText(if (markA < 0) "Tippe den Anfang an" else "Tippe das Ende an", mid, 40 * d, markText)
+            markText.textSize = 22 * d; markText.color = Color.WHITE
+        }
     }
 }
 
@@ -419,6 +514,12 @@ class LevelView(ctx: Context) : View(ctx) {
     private val bubble = Paint(Paint.ANTI_ALIAS_FLAG)
     private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 64 * d; textAlign = Paint.Align.CENTER }
     private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = HubUi.DIM; textSize = 14 * d; textAlign = Paint.Align.CENTER }
+    private var wasOk = false
+
+    private fun buzz(ok: Boolean) {
+        if (ok && !wasOk) performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+        wasOk = ok
+    }
 
     fun update(x: Float, y: Float, z: Float) {
         // leicht glätten
@@ -441,6 +542,7 @@ class LevelView(ctx: Context) : View(ctx) {
             val by = (gy / g).coerceIn(-1f, 1f)
             val tilt = Math.toDegrees(Math.acos((abs(gz) / g).toDouble())).toFloat()
             val ok = tilt < 0.6f
+            buzz(ok)
             bubble.color = if (ok) HubUi.OK else HubUi.ACCENT
             c.drawCircle(cx + bx * r, cy + by * r, 26 * d, bubble)
             c.drawText(String.format(Locale.GERMANY, "%.1f°", tilt), cx, 70 * d, big)
@@ -449,6 +551,7 @@ class LevelView(ctx: Context) : View(ctx) {
             val angle = Math.toDegrees(atan2(gx.toDouble(), gy.toDouble())).toFloat()
             val shown = if (abs(angle) > 90) 180 - abs(angle) else abs(angle)
             val ok = shown < 0.6f || abs(shown - 90) < 0.6f
+            buzz(ok)
             big.color = if (ok) HubUi.OK else Color.WHITE
             c.drawText(String.format(Locale.GERMANY, "%.1f°", shown), cx, height / 2f, big)
             c.drawText(if (ok) "gerade ✓" else "Kante an etwas anlegen", cx, height / 2f + 30 * d, small)

@@ -72,7 +72,8 @@ class GlowService : AccessibilityService(), SharedPreferences.OnSharedPreference
     private fun refresh() {
         try {
             val cfg = GlowConfig.load(this)
-            if (cfg.enabled && cfg.engine == Engine.A11Y) controller?.show(cfg) else controller?.hide()
+            val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            if (cfg.enabled && cfg.engine == Engine.A11Y && !(cfg.hideLandscape && land)) controller?.show(cfg) else controller?.hide()
         } catch (e: Throwable) {
             CrashLog.write(this, "Rand aktualisieren", e)
         }
@@ -82,6 +83,7 @@ class GlowService : AccessibilityService(), SharedPreferences.OnSharedPreference
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         controller?.reapply(GlowConfig.load(this))
+        refresh()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}

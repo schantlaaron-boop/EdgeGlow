@@ -49,6 +49,10 @@ import kotlin.math.abs
 import kotlin.math.max
 
 class QrActivity : BaseScreen() {
+    companion object {
+        private const val PICK = 41
+    }
+
     override val screenTitle = "QR-Code"
     override val screenSubtitle = "Scannen & erstellen"
 
@@ -61,6 +65,66 @@ class QrActivity : BaseScreen() {
     private var wifiPass = ""
     private var wifiType = "WPA"
     private var genBitmap: Bitmap? = null
+    private var torch = false
+
+    // ------------------------------------------------------------ Verlauf
+    private fun history(): List<String> =
+        getSharedPreferences("qr", MODE_PRIVATE).getString("history", "")!!
+            .split("\u0001").filter { it.isNotEmpty() }
+
+    private fun addHistory(t: String) {
+        val list = (listOf(t) + history().filter { it != t }).take(20)
+        getSharedPreferences("qr", MODE_PRIVATE).edit().putString("history", list.joinToString("\u0001")).apply()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            Thread {
+                val text = try { decodeImage(uri) } catch (e: Exception) { null }
+                runOnUiThread {
+                    if (text != null) {
+                        result = text; addHistory(text); tab = 0; rebuild()
+                    } else {
+                        Toast.makeText(this, "Kein QR-Code im Bild gefunden", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
+        }
+    }
+
+    /** QR-Code aus einem Bild der Galerie lesen. */
+    private fun decodeImage(uri: Uri): String? {
+        val src = android.graphics.ImageDecoder.createSource(contentResolver, uri)
+        val bmp = android.graphics.ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+            val big = max(info.size.width, info.size.height)
+            if (big > 1600) {
+                val f = 1600f / big
+                dec.setTargetSize((info.size.width * f).toInt(), (info.size.height * f).toInt())
+            }
+            dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val w = bmp.width
+        val h = bmp.height
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        val lum = com.google.zxing.RGBLuminanceSource(w, h, px)
+        val reader = MultiFormatReader().apply {
+            setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true))
+        }
+        return try {
+            reader.decodeWithState(BinaryBitmap(HybridBinarizer(lum))).text
+        } catch (e: Exception) {
+            reader.reset()
+            try {
+                reader.decodeWithState(BinaryBitmap(com.google.zxing.common.GlobalHistogramBinarizer(lum))).text
+            } catch (e2: Exception) {
+                null
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -102,6 +166,7 @@ class QrActivity : BaseScreen() {
                 addView(text("Kamera-Zugriff nötig", 16f, bold = true))
                 addView(label("Zum Scannen braucht die App die Kamera. Bilder werden nirgends gespeichert."))
                 addView(button("Kamera erlauben") { requestPermissions(arrayOf(Manifest.permission.CAMERA), 7) })
+                addView(button("🖼 Stattdessen aus Galerie", filled = false) { pickImage() })
             }
             return
         }
@@ -125,10 +190,56 @@ class QrActivity : BaseScreen() {
         content.addView(label("Halte den QR-Code in den Rahmen.").apply { setPadding(dp(4), dp(10), 0, 0) })
         val s = QrScanner(this, tv) { text ->
             result = text
+            addHistory(text)
+            performHapticFeedbackSafe()
             rebuild()
         }
         scanner = s
         s.start()
+        content.addView(row(
+            button(if (torch) "🔦 Licht aus" else "🔦 Licht an", filled = false) {
+                torch = !torch
+                s.setTorch(torch)
+                rebuild()
+            },
+            button("🖼 Aus Galerie", filled = false) { pickImage() }
+        ))
+        if (torch) s.setTorch(true)
+        val h = history()
+        if (h.isNotEmpty()) {
+            addCard {
+                addView(section("Verlauf"))
+                for (item in h.take(8)) {
+                    addView(text(item, 14f).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, dp(9), 0, dp(9))
+                        setOnClickListener { result = item; rebuild() }
+                    })
+                }
+                addView(button("Verlauf löschen", filled = false) {
+                    getSharedPreferences("qr", MODE_PRIVATE).edit().remove("history").apply(); rebuild()
+                })
+            }
+        }
+    }
+
+    private fun performHapticFeedbackSafe() {
+        try {
+            scroll.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+        } catch (e: Exception) {
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickImage() {
+        val i = if (android.os.Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES)
+        else Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+        try {
+            startActivityForResult(i, PICK)
+        } catch (e: Exception) {
+            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), PICK)
+        }
     }
 
     private fun showResult(r: String) {
@@ -277,6 +388,19 @@ class QrScanner(
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
+    private var request: CaptureRequest.Builder? = null
+    private var torchOn = false
+
+    fun setTorch(on: Boolean) {
+        torchOn = on
+        val req = request ?: return
+        val s = session ?: return
+        try {
+            req.set(CaptureRequest.FLASH_MODE, if (on) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+            s.setRepeatingRequest(req.build(), null, handler)
+        } catch (e: Exception) {
+        }
+    }
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var done = false
     @Volatile private var busy = false
@@ -383,7 +507,9 @@ class QrScanner(
             addTarget(surface)
             addTarget(rd.surface)
             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            if (torchOn) set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
         }
+        request = req
         cam.createCaptureSession(listOf(surface, rd.surface), object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
                 if (done) { s.close(); return }

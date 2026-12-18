@@ -39,23 +39,42 @@ class RingActivity : BaseScreen() {
                 })
             }
         }
+        fun upd(block: ModuleConfig.() -> ModuleConfig) = save(ModuleConfig.load(this).block())
+        fun half(v: Int) = String.format(java.util.Locale.GERMANY, "%.1f dp", v / 2f)
         addCard {
-            addView(switchRow("Kamera-Ring", "Weiß normal · gelb unter 35 % · rot unter 15 % · grün beim Laden", m.ringEnabled) { on ->
-                save(ModuleConfig.load(this@RingActivity).copy(ringEnabled = on))
+            addView(switchRow("Kamera-Ring", "Zeigt den Akkustand rund um die Frontkamera", m.ringEnabled) { on -> upd { copy(ringEnabled = on) } })
+            addView(switchRow("Prozent anzeigen", "Kleine Zahl neben der Kamera", m.ringPercent) { on -> upd { copy(ringPercent = on) } })
+            addView(switchRow("Nur beim Laden anzeigen", null, m.ringOnlyCharging) { on -> upd { copy(ringOnlyCharging = on) } })
+            addView(switchRow("Im Querformat ausblenden", "Bei Videos & Spielen", m.ringHideLandscape) { on -> upd { copy(ringHideLandscape = on) } })
+        }
+        addCard {
+            addView(section("Farbe"))
+            val chips = LinearLayout(this@RingActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((id, name) in listOf("battery" to "Akku", "white" to "Weiß", "accent" to "Lila", "rainbow" to "Regenbogen")) {
+                chips.addView(chip(name, m.ringColor == id) { upd { copy(ringColor = id) }; rebuild() },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+            }
+            addView(android.widget.HorizontalScrollView(this@RingActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
             })
-            addView(switchRow("Nur beim Laden anzeigen", null, m.ringOnlyCharging) { on ->
-                save(ModuleConfig.load(this@RingActivity).copy(ringOnlyCharging = on))
+            addView(label(if (m.ringColor == "battery") "Weiß · gelb unter 35 % · rot unter 15 % · grün beim Laden" else "Feste Farbe, unabhängig vom Akkustand"))
+        }
+        addCard {
+            addView(section("Form"))
+            addView(sliderRow("Dicke", 1, 12, m.ringThickHalf, { half(it) }) { v -> upd { copy(ringThickHalf = v) } })
+            addView(sliderRow("Abstand zur Kamera", 0, 24, m.ringGapHalf, { half(it) }) { v -> upd { copy(ringGapHalf = v) } })
+            addView(sliderRow("Verschieben ↔", -30, 30, m.ringOffX, { half(it) }) { v -> upd { copy(ringOffX = v) } })
+            addView(sliderRow("Verschieben ↕", -30, 30, m.ringOffY, { half(it) }) { v -> upd { copy(ringOffY = v) } })
+            addView(button("Form zurücksetzen", filled = false) {
+                upd { copy(ringThickHalf = 3, ringGapHalf = 3, ringOffX = 0, ringOffY = 0) }; rebuild()
             })
         }
         addCard {
-            addView(section("Aussehen"))
-            addView(sliderRow("Dicke", 1, 8, m.ringThickness, { "$it dp" }) { v ->
-                save(ModuleConfig.load(this@RingActivity).copy(ringThickness = v))
-            })
-            addView(sliderRow("Abstand zur Kamera", 0, 12, m.ringGap, { "$it dp" }) { v ->
-                save(ModuleConfig.load(this@RingActivity).copy(ringGap = v))
-            })
-            addView(label("Der Ring wird nur bei Akku-Änderungen neu gezeichnet – praktisch kein Verbrauch."))
+            addView(section("Animation"))
+            addView(switchRow("Lade-Animation", "Wandernder Lichtpunkt beim Laden", m.ringChargeAnim) { on -> upd { copy(ringChargeAnim = on) } })
+            addView(switchRow("Pulsieren unter 15 %", "Warnt dich sanft bei fast leerem Akku", m.ringLowPulse) { on -> upd { copy(ringLowPulse = on) } })
+            addView(label("Sonst wird der Ring nur bei Akku-Änderungen neu gezeichnet – praktisch kein Verbrauch."))
         }
     }
 }
@@ -123,24 +142,53 @@ class RotationActivity : BaseScreen() {
                 addView(label("Apps werden geladen …"))
                 return@addCard
             }
-            val sorted = list.sortedByDescending { it.pkg in m.rotateApps }
-            for (a in sorted) {
-                val r = LinearLayout(this@RotationActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val icon = ImageView(this@RotationActivity).apply { setImageDrawable(a.icon) }
-                r.addView(icon, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) })
-                val sw = switchRow(a.label, null, a.pkg in m.rotateApps) { on ->
-                    val cur = ModuleConfig.load(this@RotationActivity)
-                    val set = HashSet(cur.rotateApps)
-                    if (on) set.add(a.pkg) else set.remove(a.pkg)
-                    save(cur.copy(rotateApps = set))
-                }
-                r.addView(sw, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(r)
+            val search = android.widget.EditText(this@RotationActivity).apply {
+                hint = "🔍  App suchen"
+                setHintTextColor(HubUi.DIM)
+                setTextColor(HubUi.TEXT)
+                setSingleLine()
+                setText(query)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(HubUi.ACCENT)
             }
+            addView(search)
+            val holder = LinearLayout(this@RotationActivity).apply { orientation = LinearLayout.VERTICAL }
+            addView(holder)
+            fillList(holder, list)
+            search.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    query = e?.toString() ?: ""
+                    fillList(holder, list)
+                }
+            })
         }
+    }
+
+    private var query = ""
+
+    private fun fillList(holder: LinearLayout, list: List<AppItem>) {
+        holder.removeAllViews()
+        val m = ModuleConfig.load(this)
+        val q = query.trim().lowercase()
+        val sorted = list.filter { q.isEmpty() || it.label.lowercase().contains(q) }
+            .sortedByDescending { it.pkg in m.rotateApps }
+        for (a in sorted) {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            r.addView(ImageView(this).apply { setImageDrawable(a.icon) }, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(12) })
+            val sw = switchRow(a.label, null, a.pkg in m.rotateApps) { on ->
+                val cur = ModuleConfig.load(this)
+                val set = HashSet(cur.rotateApps)
+                if (on) set.add(a.pkg) else set.remove(a.pkg)
+                save(cur.copy(rotateApps = set))
+            }
+            r.addView(sw, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            holder.addView(r)
+        }
+        if (sorted.isEmpty()) holder.addView(label("Keine App gefunden."))
     }
 }
 
@@ -234,6 +282,26 @@ class BatteryActivity : BaseScreen() {
             val chargeUah = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: 0
             if (chargeUah > 0) addView(infoRow("Restladung", "${chargeUah / 1000} mAh"))
             addView(infoRow("Ladevorgänge (14 Tage)", "${chargeSessions(all)}"))
+        }
+
+        addCard {
+            addView(section("Hinweise"))
+            addView(switchRow("Lade-Erinnerung", "Benachrichtigung, wenn der Akku beim Laden ${m.chargeAlarmLevel} % erreicht", m.chargeAlarm) { on ->
+                ModuleConfig.load(this@BatteryActivity).copy(chargeAlarm = on).save(this@BatteryActivity)
+                OverlayService.sync(this@BatteryActivity); rebuild()
+            })
+            addView(sliderRow("Erinnern bei", 50, 100, m.chargeAlarmLevel, { "$it %" }) { v ->
+                ModuleConfig.load(this@BatteryActivity).copy(chargeAlarmLevel = v).save(this@BatteryActivity)
+                OverlayService.sync(this@BatteryActivity)
+            })
+            addView(switchRow("Warnung bei niedrigem Akku", "Eigene Schwelle, früher als das System", m.lowAlarm) { on ->
+                ModuleConfig.load(this@BatteryActivity).copy(lowAlarm = on).save(this@BatteryActivity)
+                OverlayService.sync(this@BatteryActivity); rebuild()
+            })
+            addView(sliderRow("Warnen bei", 5, 50, m.lowAlarmLevel, { "$it %" }) { v ->
+                ModuleConfig.load(this@BatteryActivity).copy(lowAlarmLevel = v).save(this@BatteryActivity)
+                OverlayService.sync(this@BatteryActivity)
+            })
         }
 
         addCard {

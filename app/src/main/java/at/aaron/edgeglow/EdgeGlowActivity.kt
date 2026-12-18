@@ -444,6 +444,9 @@ class EdgeGlowActivity : Activity() {
         card.addView(switchRow("Pulsieren", "Rand atmet langsam ein und aus", cfg.breathe) { on ->
             update { copy(breathe = on) }
         })
+        card.addView(switchRow("Im Querformat ausblenden", "Bei Videos & Spielen kein Rand", cfg.hideLandscape) { on ->
+            update { copy(hideLandscape = on) }
+        })
         card.addView(switchRow("Akku sparen", "Max. 30 fps • Animation stoppt im Energiesparmodus", cfg.eco) { on ->
             update { copy(eco = on) }
         })

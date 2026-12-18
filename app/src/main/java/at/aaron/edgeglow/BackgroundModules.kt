@@ -20,7 +20,7 @@ import kotlin.math.max
 
 // ====================================================================== Kamera-Ring
 
-/** Ring um die Frontkamera, zeigt den Akkustand. Zeichnet nur bei Änderungen (Laden: sanfte Animation). */
+/** Ring um die Frontkamera, zeigt den Akkustand. Zeichnet nur bei Änderungen (Animation nur beim Laden / bei Warnung). */
 class CameraRing(private val ctx: Context) {
 
     private val wm = ctx.getSystemService(WindowManager::class.java)
@@ -29,11 +29,17 @@ class CameraRing(private val ctx: Context) {
     private var level = 1f
     private var charging = false
     private var paused = false
+    private var landscape = false
 
-    fun update(c: ModuleConfig) {
+    fun update(c: ModuleConfig, isLandscape: Boolean = landscape) {
+        val geometryChanged = c.ringThickHalf != cfg.ringThickHalf || c.ringGapHalf != cfg.ringGapHalf ||
+            c.ringOffY != cfg.ringOffY || isLandscape != landscape
         cfg = c
-        val visible = c.ringEnabled && Perms.overlay(ctx) && (!c.ringOnlyCharging || charging)
+        landscape = isLandscape
+        val visible = c.ringEnabled && Perms.overlay(ctx) && (!c.ringOnlyCharging || charging) &&
+            !(c.ringHideLandscape && landscape)
         if (visible) {
+            if (view != null && geometryChanged) detach()
             if (view == null) attach()
             view?.invalidate()
             view?.updateAnim()
@@ -46,7 +52,10 @@ class CameraRing(private val ctx: Context) {
         val changed = chg != charging
         level = lvl
         charging = chg
-        if (changed) update(cfg) else view?.invalidate()
+        if (changed) update(cfg) else {
+            view?.invalidate()
+            view?.updateAnim()
+        }
     }
 
     fun setPaused(p: Boolean) {
@@ -54,11 +63,9 @@ class CameraRing(private val ctx: Context) {
         view?.updateAnim()
     }
 
-    fun reattach() {
-        if (view != null) {
-            detach()
-            update(cfg)
-        }
+    fun reattach(isLandscape: Boolean) {
+        detach()
+        update(cfg, isLandscape)
     }
 
     fun detach() {
@@ -75,7 +82,8 @@ class CameraRing(private val ctx: Context) {
         val metrics = wm?.maximumWindowMetrics
         val bounds = metrics?.bounds ?: Rect(0, 0, 1080, 2400)
         val rects = metrics?.windowInsets?.displayCutout?.boundingRects ?: emptyList()
-        val top = rects.firstOrNull { it.top < bounds.height() / 3 && it.width() < bounds.width() / 2 }
+        val small = rects.filter { it.width() < bounds.width() / 2 && it.height() < bounds.height() / 2 }
+        val top = small.minByOrNull { it.top }
         if (top != null) return top
         val d = ctx.resources.displayMetrics.density
         val cx = bounds.width() / 2
@@ -87,7 +95,7 @@ class CameraRing(private val ctx: Context) {
         val cut = cutoutRect()
         val d = ctx.resources.displayMetrics.density
         val v = RingView(ctx, cut)
-        val height = cut.bottom + (cfg.ringGap + cfg.ringThickness + 12) * d
+        val height = cut.bottom + (cfg.ringGapHalf / 2f + cfg.ringThickHalf / 2f + max(0, cfg.ringOffY) / 2f + 40) * d
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             height.toInt(),
@@ -121,22 +129,31 @@ class CameraRing(private val ctx: Context) {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
         }
+        private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 11 * resources.displayMetrics.scaledDensity
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        }
         private val oval = RectF()
         private var animating = false
+        private var rainbow: android.graphics.SweepGradient? = null
+        private var rainbowCx = -1f
         private val ticker = object : Runnable {
             override fun run() {
                 if (!animating) return
                 invalidate()
-                postDelayed(this, 33)
+                postDelayed(this, 40)
             }
         }
 
+        private fun lowWarning() = cfg.ringLowPulse && !charging && level < 0.15f
+
         fun updateAnim() {
-            val want = charging && !paused && isAttachedToWindow
+            val want = !paused && isAttachedToWindow && ((charging && cfg.ringChargeAnim) || lowWarning())
             if (want && !animating) {
                 animating = true
                 post(ticker)
-            } else if (!want) {
+            } else if (!want && animating) {
                 animating = false
                 removeCallbacks(ticker)
                 invalidate()
@@ -155,34 +172,64 @@ class CameraRing(private val ctx: Context) {
         }
 
         override fun onDraw(canvas: Canvas) {
-            // Fenster liegt bei y=0 → Bildschirm-Koordinaten = Fenster-Koordinaten (x evtl. versetzt)
             val loc = IntArray(2)
             getLocationOnScreen(loc)
-            val cx = cut.exactCenterX() - loc[0]
-            val cy = cut.exactCenterY() - loc[1]
-            val thick = cfg.ringThickness * d
-            val r = max(cut.width(), cut.height()) / 2f + cfg.ringGap * d + thick / 2f
+            val cx = cut.exactCenterX() - loc[0] + cfg.ringOffX * d / 2f
+            val cy = cut.exactCenterY() - loc[1] + cfg.ringOffY * d / 2f
+            val thick = max(0.5f, cfg.ringThickHalf / 2f) * d
+            val r = max(cut.width(), cut.height()) / 2f + cfg.ringGapHalf * d / 2f + thick / 2f
             oval.set(cx - r, cy - r, cx + r, cy + r)
+            val now = SystemClock.uptimeMillis()
+
+            var alphaMul = 1f
+            if (lowWarning() && animating) {
+                alphaMul = 0.45f + 0.55f * (0.5f + 0.5f * kotlin.math.sin(now / 1000.0 * Math.PI * 1.4).toFloat())
+            }
 
             track.strokeWidth = thick
-            track.color = Color.argb(60, 255, 255, 255)
+            track.color = Color.argb((50 * alphaMul).toInt(), 255, 255, 255)
             canvas.drawOval(oval, track)
 
-            val col = when {
-                charging -> Color.parseColor("#4CE38A")
-                level < 0.15f -> Color.parseColor("#FF4D4D")
-                level < 0.35f -> Color.parseColor("#FFB547")
-                else -> Color.WHITE
-            }
             arc.strokeWidth = thick
-            arc.color = col
+            arc.shader = null
+            arc.color = when (cfg.ringColor) {
+                "white" -> Color.WHITE
+                "accent" -> HubUi.ACCENT
+                "rainbow" -> Color.WHITE
+                else -> when {
+                    charging -> Color.parseColor("#4CE38A")
+                    level < 0.15f -> Color.parseColor("#FF4D4D")
+                    level < 0.35f -> Color.parseColor("#FFB547")
+                    else -> Color.WHITE
+                }
+            }
+            if (cfg.ringColor == "rainbow") {
+                if (rainbow == null || rainbowCx != cx) {
+                    rainbow = android.graphics.SweepGradient(
+                        cx, cy,
+                        intArrayOf(
+                            Color.parseColor("#FF4FD8"), Color.parseColor("#8E5CFF"), Color.parseColor("#3FA9FF"),
+                            Color.parseColor("#4CE38A"), Color.parseColor("#FF9F43"), Color.parseColor("#FF4FD8")
+                        ), null
+                    )
+                    rainbowCx = cx
+                }
+                arc.shader = rainbow
+            }
+            arc.alpha = (255 * alphaMul).toInt()
             canvas.drawArc(oval, -90f, 360f * level.coerceIn(0.01f, 1f), false, arc)
+            arc.shader = null
 
-            if (charging && animating) {
-                // wandernder Lichtpunkt beim Laden
-                val a = (SystemClock.uptimeMillis() % 2000L) / 2000f * 360f - 90f
-                arc.color = Color.argb(220, 255, 255, 255)
-                canvas.drawArc(oval, a, 28f, false, arc)
+            if (charging && cfg.ringChargeAnim && animating) {
+                val a = (now % 1800L) / 1800f * 360f - 90f
+                arc.color = Color.argb(230, 255, 255, 255)
+                canvas.drawArc(oval, a, 26f, false, arc)
+            }
+
+            if (cfg.ringPercent) {
+                val label = "${(level * 100).toInt()}%"
+                txt.alpha = (255 * alphaMul).toInt()
+                canvas.drawText(label, cx + r + thick + 5 * d, cy + txt.textSize * 0.36f, txt)
             }
         }
     }

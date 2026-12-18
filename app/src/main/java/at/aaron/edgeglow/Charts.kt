@@ -93,6 +93,8 @@ class BarChartView(ctx: Context) : View(ctx) {
         }
     var labels: List<String> = emptyList()
     var highlightLast = true
+    /** Index des hervorgehobenen Balkens (-1 = letzter). */
+    var highlightIndex = -1
 
     private val d = ctx.resources.displayMetrics.density
     private val bar = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -108,7 +110,8 @@ class BarChartView(ctx: Context) : View(ctx) {
         values.forEachIndexed { i, v ->
             val h = (bottom - 6 * d) * (v / max)
             val cx = slot * i + slot / 2
-            bar.color = if (highlightLast && i == n - 1) HubUi.ACCENT else Color.parseColor("#4A4A55")
+            val hi = if (highlightIndex >= 0) i == highlightIndex else (highlightLast && i == n - 1)
+            bar.color = if (hi) HubUi.ACCENT else Color.parseColor("#4A4A55")
             c.drawRoundRect(RectF(cx - bw / 2, bottom - h.coerceAtLeast(2 * d), cx + bw / 2, bottom), 6 * d, 6 * d, bar)
             labels.getOrNull(i)?.let { c.drawText(it, cx, height - 4 * d, label) }
         }

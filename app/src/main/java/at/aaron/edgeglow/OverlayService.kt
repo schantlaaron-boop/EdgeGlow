@@ -27,6 +27,11 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private var ring: CameraRing? = null
     private var rotation: RotationController? = null
     private var lastBatteryLevel = -1
+    private var chargeAlarmFired = false
+    private var lowAlarmFired = false
+
+    private fun isLandscape() =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     private var prefs: SharedPreferences? = null
     private var receiverRegistered = false
 
@@ -115,6 +120,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             status == android.os.BatteryManager.BATTERY_STATUS_FULL
         val pct = level * 100 / scale
         ring?.onBattery(pct / 100f, charging)
+        checkAlarms(pct, charging)
         if (pct != lastBatteryLevel) {
             lastBatteryLevel = pct
             if (ModuleConfig.load(this).batteryLog) {
@@ -126,12 +132,53 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
+    /** Lade-Erinnerung & Warnung bei niedrigem Akku (je einmal pro Über-/Unterschreiten). */
+    private fun checkAlarms(pct: Int, charging: Boolean) {
+        val m = ModuleConfig.load(this)
+        if (m.chargeAlarm && charging && pct >= m.chargeAlarmLevel) {
+            if (!chargeAlarmFired) {
+                chargeAlarmFired = true
+                alarm(101, "Akku bei $pct %", "Du kannst das Ladekabel jetzt abstecken – schont den Akku.")
+            }
+        } else if (!charging || pct < m.chargeAlarmLevel - 2) chargeAlarmFired = false
+
+        if (m.lowAlarm && !charging && pct <= m.lowAlarmLevel) {
+            if (!lowAlarmFired) {
+                lowAlarmFired = true
+                alarm(102, "Akku nur noch $pct %", "Zeit, das Handy zu laden.")
+            }
+        } else if (charging || pct > m.lowAlarmLevel + 2) lowAlarmFired = false
+    }
+
+    private fun alarm(id: Int, title: String, text: String) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(ALARM_CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(ALARM_CHANNEL, "Akku-Hinweise", NotificationManager.IMPORTANCE_HIGH))
+        }
+        val pi = PendingIntent.getActivity(
+            this, 2, Intent(this, BatteryActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = Notification.Builder(this, ALARM_CHANNEL)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        try {
+            nm.notify(id, n)
+        } catch (e: SecurityException) {
+        }
+    }
+
     private fun refresh() {
         try {
             val cfg = GlowConfig.load(this)
             val mods = ModuleConfig.load(this)
-            if (borderWanted(this, cfg)) controller?.show(cfg) else controller?.hide()
-            ring?.update(mods)
+            val land = isLandscape()
+            if (borderWanted(this, cfg) && !(cfg.hideLandscape && land)) controller?.show(cfg) else controller?.hide()
+            ring?.update(mods, land)
             rotation?.update(mods)
             if (!wanted(this)) stopSelf()
         } catch (e: Throwable) {
@@ -143,7 +190,8 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         controller?.reapply(GlowConfig.load(this))
-        ring?.reattach()
+        ring?.reattach(isLandscape())
+        refresh()
     }
 
     override fun onDestroy() {
@@ -176,6 +224,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         val m = ModuleConfig.load(this)
         if (m.ringEnabled) parts.add("Kamera-Ring")
         if (m.rotateEnabled) parts.add("Auto-Rotation")
+        if (m.batteryAlarms) parts.add("Akku-Hinweise")
         return if (parts.isEmpty()) "Tippen für den Hub" else parts.joinToString(" · ")
     }
 
@@ -205,6 +254,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
 
     companion object {
         private const val CHANNEL = "edgeglow_running"
+        private const val ALARM_CHANNEL = "battery_alarms"
         private const val NOTIF_ID = 42
 
         @Volatile
@@ -220,6 +270,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             val overlay = Settings.canDrawOverlays(ctx)
             return borderWanted(ctx) ||
                 (m.ringEnabled && overlay) ||
+                m.batteryAlarms ||
                 (m.rotateEnabled && overlay && Perms.usageAccess(ctx) && m.rotateApps.isNotEmpty())
         }
 
