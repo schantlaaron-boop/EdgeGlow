@@ -35,15 +35,28 @@ class OverlayController(
     }
 
     fun reapply(cfg: GlowConfig) {
-        view?.let { v -> v.post { v.applyConfig(cfg) } }
+        val v = view ?: return
+        try {
+            val lp = v.layoutParams as WindowManager.LayoutParams
+            val b = wm?.maximumWindowMetrics?.bounds
+            if (b != null) {
+                lp.width = b.width()
+                lp.height = b.height()
+                wm?.updateViewLayout(v, lp)
+            }
+        } catch (e: Exception) {
+        }
+        v.post { v.applyConfig(cfg) }
     }
 
     private fun attach(): EdgeGlowView? {
         val manager = wm ?: return null
         val v = EdgeGlowView(ctx)
+        // Exakt die volle physische Bildschirmgröße (inkl. Status- und Navigationsleiste)
+        val bounds = manager.maximumWindowMetrics.bounds
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            bounds.width(),
+            bounds.height(),
             windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -53,6 +66,8 @@ class OverlayController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             fitInsetsTypes = 0
             fitInsetsSides = 0

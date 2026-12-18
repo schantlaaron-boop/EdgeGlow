@@ -114,7 +114,9 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
     // ---------------------------------------------------------------- Geometrie & Shader
 
     private fun cornerRadiusPx(position: Int): Float {
-        if (config.cornerRadius >= 0) return config.cornerRadius * density
+        val bottom = position == RoundedCorner.POSITION_BOTTOM_LEFT || position == RoundedCorner.POSITION_BOTTOM_RIGHT
+        val half = if (bottom && config.cornerBottomHalfDp != -2) config.cornerBottomHalfDp else config.cornerHalfDp
+        if (half >= 0) return half * density / 2f
         val r = display?.getRoundedCorner(position)?.radius ?: 0
         return if (r > 0) r.toFloat() else 32f * density
     }
@@ -126,17 +128,16 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
             pathValid = false
             return
         }
-        val inset = max(config.thickness * density, 1f) / 2f
-        val tl = max(0f, cornerRadiusPx(RoundedCorner.POSITION_TOP_LEFT) - inset)
-        val tr = max(0f, cornerRadiusPx(RoundedCorner.POSITION_TOP_RIGHT) - inset)
-        val br = max(0f, cornerRadiusPx(RoundedCorner.POSITION_BOTTOM_RIGHT) - inset)
-        val bl = max(0f, cornerRadiusPx(RoundedCorner.POSITION_BOTTOM_LEFT) - inset)
-        path.reset()
-        path.addRoundRect(
-            RectF(inset, inset, w - inset, h - inset),
-            floatArrayOf(tl, tl, tr, tr, br, br, bl, bl),
-            Path.Direction.CW
+        val lineW = if (config.calibrate) max(1f * density, 1f) else max(config.thickness * density, 1f)
+        val offset = config.edgeOffsetHalfDp * density / 2f
+        val inset = lineW / 2f + offset
+        val radii = floatArrayOf(
+            max(0f, cornerRadiusPx(RoundedCorner.POSITION_TOP_LEFT) - inset),
+            max(0f, cornerRadiusPx(RoundedCorner.POSITION_TOP_RIGHT) - inset),
+            max(0f, cornerRadiusPx(RoundedCorner.POSITION_BOTTOM_RIGHT) - inset),
+            max(0f, cornerRadiusPx(RoundedCorner.POSITION_BOTTOM_LEFT) - inset),
         )
+        SmoothCorners.build(path, inset, inset, w - inset, h - inset, radii, config.smoothing / 100f)
         pathValid = true
 
         val cx = w / 2f
@@ -155,7 +156,7 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
     }
 
     private fun updateBlur() {
-        val radius = config.glowSize * density * 0.6f
+        val radius = if (config.calibrate) 0f else config.glowSize * density * 0.6f
         glowLayer.setRenderEffect(
             if (radius >= 1f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL) else null
         )
@@ -238,6 +239,14 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
 
     private fun drawLayer(canvas: Canvas, glow: Boolean) {
         if (!pathValid || !config.enabled) return
+        if (config.calibrate) {
+            if (glow) return
+            paint.shader = null
+            paint.color = Color.WHITE
+            paint.strokeWidth = max(1f * density, 1f)
+            canvas.drawPath(path, paint)
+            return
+        }
         val thicknessPx = config.thickness * density
         var alpha = config.opacity / 100f * frameAlpha
 
@@ -262,6 +271,13 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
     }
 
     companion object {
+        /** Vom System gemeldeter Eckenradius oben-links in dp (0 = unbekannt). */
+        fun detectedRadiusDp(view: View): Float {
+            val d = view.display ?: return 0f
+            val r = d.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
+            return r / view.resources.displayMetrics.density
+        }
+
         fun lerpColor(a: Int, b: Int, f: Float): Int {
             val inv = 1f - f
             return Color.argb(

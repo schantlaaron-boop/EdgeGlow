@@ -76,6 +76,11 @@ class MainActivity : Activity() {
         buildUi()
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (cfg.calibrate) update { copy(calibrate = false) }
+    }
+
     override fun onResume() {
         super.onResume()
         cfg = GlowConfig.load(this)
@@ -101,6 +106,7 @@ class MainActivity : Activity() {
         content.addView(previewCard())
         content.addView(presetCard())
         content.addView(styleCard())
+        content.addView(cornerCard())
         content.addView(shapeCard())
         content.addView(animationCard())
         content.addView(tipsCard())
@@ -253,7 +259,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshPreview() {
-        preview?.applyConfig(cfg.copy(enabled = true, cornerRadius = 26))
+        preview?.applyConfig(cfg.copy(enabled = true, cornerHalfDp = 52, cornerBottomHalfDp = -2, edgeOffsetHalfDp = 0, calibrate = false))
     }
 
     private fun presetCard(): View {
@@ -372,6 +378,59 @@ class MainActivity : Activity() {
         return card
     }
 
+    private fun fmtHalf(half: Int): String = String.format(java.util.Locale.GERMANY, "%.1f dp", half / 2f)
+
+    private fun cornerCard(): View {
+        val card = card()
+        card.addView(sectionTitle("Ecken & Form"))
+        val detected = display?.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
+        val detectedHalf = (detected / resources.displayMetrics.density * 2f).toInt()
+        card.addView(text(
+            if (detected > 0) "Vom System gemeldet: ${fmtHalf(detectedHalf)} (kann bei Oppo abweichen)" else "Das System meldet keinen Eckenradius.",
+            12f, textDim
+        ).apply { setPadding(0, dp(6), 0, 0) })
+
+        card.addView(switchRow("Kalibrieren", "Dünne weiße Linie zum exakten Anpassen", cfg.calibrate) { on ->
+            update { copy(calibrate = on) }
+        })
+        card.addView(text(
+            "Tipp: Kalibrieren einschalten, Overlay muss aktiv sein. Dann Radius und Glättung ändern, bis die weiße Linie überall genau am Displayrand liegt.",
+            12f, textDim
+        ).apply { setPadding(0, dp(2), 0, dp(4)) })
+
+        // Fortschritt 0 = Auto, sonst halbe dp + 1
+        val topProg = if (cfg.cornerHalfDp < 0) 0 else cfg.cornerHalfDp + 1
+        card.addView(sliderRow(if (cfg.cornerBottomHalfDp == -2) "Eckenradius" else "Eckenradius oben", 0, 260, topProg,
+            { if (it == 0) "Auto" else fmtHalf(it - 1) }) { v ->
+            update { copy(cornerHalfDp = v - 1) }
+        })
+
+        val separate = cfg.cornerBottomHalfDp != -2
+        card.addView(switchRow("Unten anderer Radius", null, separate) { on ->
+            val start = if (cfg.cornerHalfDp >= 0) cfg.cornerHalfDp else detectedHalf.coerceAtLeast(0)
+            update(rebuild = true) { copy(cornerBottomHalfDp = if (on) start else -2) }
+        })
+        if (separate) {
+            card.addView(sliderRow("Eckenradius unten", 0, 259, cfg.cornerBottomHalfDp.coerceAtLeast(0),
+                { fmtHalf(it) }) { v ->
+                update { copy(cornerBottomHalfDp = v) }
+            })
+        }
+
+        card.addView(sliderRow("Glättung (Squircle)", 0, 100, cfg.smoothing, { if (it == 0) "Kreis" else "$it %" }) { v ->
+            update { copy(smoothing = v) }
+        })
+        card.addView(sliderRow("Abstand zum Rand", -20, 40, cfg.edgeOffsetHalfDp, { fmtHalf(it) }) { v ->
+            update { copy(edgeOffsetHalfDp = v) }
+        })
+        card.addView(button("Form zurücksetzen", filled = false) {
+            update(rebuild = true) { copy(cornerHalfDp = -1, cornerBottomHalfDp = -2, smoothing = 60, edgeOffsetHalfDp = 0) }
+        }.apply {
+            (layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(12)
+        })
+        return card
+    }
+
     private fun shapeCard(): View {
         val card = card()
         card.addView(sectionTitle("Aussehen"))
@@ -379,10 +438,6 @@ class MainActivity : Activity() {
         card.addView(sliderRow("Leuchten – Größe", 0, 60, cfg.glowSize, { "$it dp" }) { v -> update { copy(glowSize = v) } })
         card.addView(sliderRow("Leuchten – Stärke", 0, 100, cfg.glowStrength, { "$it %" }) { v -> update { copy(glowStrength = v) } })
         card.addView(sliderRow("Deckkraft", 5, 100, cfg.opacity, { "$it %" }) { v -> update { copy(opacity = v) } })
-        // 0 = automatisch (Display-Ecken), sonst Wert-1 dp
-        card.addView(sliderRow("Eckenradius", 0, 81, cfg.cornerRadius + 1, { if (it == 0) "Auto" else "${it - 1} dp" }) { v ->
-            update { copy(cornerRadius = v - 1) }
-        })
         return card
     }
 
@@ -683,12 +738,27 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(12), 0, 0)
         }
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         top.addView(text(title, 15f, textMain), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val valueText = text(format(value.coerceIn(min, max)), 14f, accent, bold = true)
-        top.addView(valueText)
-        box.addView(top)
         val sb = seekBar(min, max, value)
+        val valueText = text(format(value.coerceIn(min, max)), 14f, accent, bold = true).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(64)
+        }
+        fun step(delta: Int) {
+            val nv = (sb.progress + delta).coerceIn(min, max)
+            if (nv != sb.progress) {
+                sb.progress = nv
+                onChange(nv)
+            }
+        }
+        top.addView(stepButton("−") { step(-1) })
+        top.addView(valueText)
+        top.addView(stepButton("+") { step(1) })
+        box.addView(top)
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 valueText.text = format(progress)
@@ -701,6 +771,17 @@ class MainActivity : Activity() {
         box.addView(sb)
         return box
     }
+
+    private fun stepButton(label: String, onClick: () -> Unit): View =
+        text(label, 18f, textMain, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1F1F2A"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            setOnClickListener { onClick() }
+        }
 
     @Suppress("UseSwitchCompatOrMaterialCode")
     private fun switchRow(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit): View {

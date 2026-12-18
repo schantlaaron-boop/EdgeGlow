@@ -42,8 +42,16 @@ data class GlowConfig(
     val opacity: Int = 100,
     /** Animationsgeschwindigkeit 0..100 (0 = steht still). */
     val speed: Int = 30,
-    /** Eckenradius in dp, -1 = automatisch vom Display übernehmen. */
-    val cornerRadius: Int = -1,
+    /** Eckenradius in halben dp (0,5-dp-Schritte), -1 = automatisch vom Display. */
+    val cornerHalfDp: Int = -1,
+    /** Eckenradius unten (halbe dp), -2 = wie oben. */
+    val cornerBottomHalfDp: Int = -2,
+    /** Eckenglättung 0..100 (0 = Kreisbogen, 100 = sehr weicher Squircle). */
+    val smoothing: Int = 60,
+    /** Abstand zum Bildschirmrand in halben dp (negativ = weiter nach außen). */
+    val edgeOffsetHalfDp: Int = 0,
+    /** Kalibrier-Ansicht: dünne weiße Linie ohne Leuchten. */
+    val calibrate: Boolean = false,
     /** Pulsieren / Atmen. */
     val breathe: Boolean = false,
     /** Max. Bilder pro Sekunde der Animation. */
@@ -51,7 +59,7 @@ data class GlowConfig(
     val engine: Engine = Engine.OVERLAY,
 ) {
     val isAnimated: Boolean
-        get() = breathe || (speed > 0 && mode != GlowMode.SOLID)
+        get() = !calibrate && (breathe || (speed > 0 && mode != GlowMode.SOLID))
 
     fun save(ctx: Context) {
         prefs(ctx).edit()
@@ -63,7 +71,11 @@ data class GlowConfig(
             .putInt(K_GLOW_STRENGTH, glowStrength)
             .putInt(K_OPACITY, opacity)
             .putInt(K_SPEED, speed)
-            .putInt(K_CORNER, cornerRadius)
+            .putInt(K_CORNER, cornerHalfDp)
+            .putInt(K_CORNER_BOTTOM, cornerBottomHalfDp)
+            .putInt(K_SMOOTHING, smoothing)
+            .putInt(K_OFFSET, edgeOffsetHalfDp)
+            .putBoolean(K_CALIBRATE, calibrate)
             .putBoolean(K_BREATHE, breathe)
             .putInt(K_FPS, fps)
             .putString(K_ENGINE, engine.name)
@@ -80,7 +92,11 @@ data class GlowConfig(
         const val K_GLOW_STRENGTH = "glow_strength"
         const val K_OPACITY = "opacity"
         const val K_SPEED = "speed"
-        const val K_CORNER = "corner"
+        const val K_CORNER = "corner_half_dp"
+        const val K_CORNER_BOTTOM = "corner_bottom_half_dp"
+        const val K_SMOOTHING = "smoothing"
+        const val K_OFFSET = "edge_offset"
+        const val K_CALIBRATE = "calibrate"
         const val K_BREATHE = "breathe"
         const val K_FPS = "fps"
         const val K_ENGINE = "engine"
@@ -105,7 +121,11 @@ data class GlowConfig(
                 glowStrength = p.getInt(K_GLOW_STRENGTH, d.glowStrength),
                 opacity = p.getInt(K_OPACITY, d.opacity),
                 speed = p.getInt(K_SPEED, d.speed),
-                cornerRadius = p.getInt(K_CORNER, d.cornerRadius),
+                cornerHalfDp = p.getInt(K_CORNER, d.cornerHalfDp),
+                cornerBottomHalfDp = p.getInt(K_CORNER_BOTTOM, d.cornerBottomHalfDp),
+                smoothing = p.getInt(K_SMOOTHING, d.smoothing),
+                edgeOffsetHalfDp = p.getInt(K_OFFSET, d.edgeOffsetHalfDp),
+                calibrate = p.getBoolean(K_CALIBRATE, d.calibrate),
                 breathe = p.getBoolean(K_BREATHE, d.breathe),
                 fps = p.getInt(K_FPS, d.fps),
                 engine = Engine.from(p.getString(K_ENGINE, null)),
