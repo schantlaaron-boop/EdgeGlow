@@ -13,6 +13,7 @@
     <queries>
         <package android:name="at.aaron.aurawall" />
         <package android:name="at.aaron.horizon" />
+        <package android:name="at.aaron.liminal" />
     </queries>
 
     <application

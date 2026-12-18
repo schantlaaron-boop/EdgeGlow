@@ -25,6 +25,7 @@ data class WallpaperApp(
 
 object WallpaperCatalog {
     val all = listOf(
+        WallpaperApp("wallpapers/liminal.apk", "at.aaron.liminal", "Liminal", TileArt.Kind.LIMINAL),
         WallpaperApp("wallpapers/horizon.apk", "at.aaron.horizon", "Horizont", TileArt.Kind.HORIZON),
         WallpaperApp("wallpapers/aura.apk", "at.aaron.aurawall", "Aura", TileArt.Kind.AURA),
     )

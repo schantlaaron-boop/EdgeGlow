@@ -78,7 +78,7 @@ object HubUi {
 /** Kleine gezeichnete Bilder für die Kacheln (keine Bilddateien nötig, gestochen scharf). */
 class TileArt(ctx: Context, private val kind: Kind) : View(ctx) {
 
-    enum class Kind { BORDER, NOTIFY, ISLAND, CHARGE, AURA, HORIZON, MORE }
+    enum class Kind { BORDER, NOTIFY, ISLAND, CHARGE, AURA, HORIZON, LIMINAL, MORE }
 
     private val d = ctx.resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -225,6 +225,46 @@ class TileArt(ctx: Context, private val kind: Kind) : View(ctx) {
                     cubicTo(r.left + r.width() * 0.5f, r.top + r.height() * 0.85f,
                         r.left + r.width() * 0.3f, r.top + r.height() * 0.72f,
                         r.left + r.width() * 0.65f, r.top + r.height() * 0.62f)
+                }, p)
+                c.restore()
+            }
+            Kind.LIMINAL -> {
+                val r = phoneRect()
+                c.save()
+                val clip = android.graphics.Path().apply { addRoundRect(r, 9 * d, 9 * d, android.graphics.Path.Direction.CW) }
+                c.clipPath(clip)
+                p.reset(); p.isAntiAlias = true
+                p.shader = android.graphics.LinearGradient(
+                    0f, r.top, 0f, r.bottom,
+                    intArrayOf(Color.parseColor("#D9DCE0"), Color.parseColor("#AEB6C2"), Color.parseColor("#4D6B45")),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                c.drawRect(r, p)
+                p.shader = null
+                // Lichtpanele in Perspektive
+                p.color = Color.WHITE
+                for (row in 0 until 5) {
+                    val t = row / 4f
+                    val y = r.top + r.height() * (0.06f + row * 0.085f * (1f - t * 0.35f))
+                    val hh = r.height() * 0.045f * (1f - t * 0.6f)
+                    val n = 2 + row
+                    val span = r.width() * (0.9f - t * 0.35f)
+                    val x0 = r.centerX() - span / 2
+                    p.alpha = (255 * (1f - t * 0.55f)).toInt()
+                    for (i in 0 until n) {
+                        val x = x0 + i * span / n
+                        c.drawRect(x, y, x + span / n * 0.55f, y + hh, p)
+                    }
+                }
+                p.alpha = 255
+                // Gehweg
+                p.color = Color.parseColor("#C9C9C4")
+                c.drawPath(android.graphics.Path().apply {
+                    moveTo(r.centerX() - 1.5f * d, r.top + r.height() * 0.6f)
+                    lineTo(r.centerX() + 1.5f * d, r.top + r.height() * 0.6f)
+                    lineTo(r.centerX() + r.width() * 0.3f, r.bottom)
+                    lineTo(r.centerX() - r.width() * 0.3f, r.bottom)
+                    close()
                 }, p)
                 c.restore()
             }
