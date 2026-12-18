@@ -76,7 +76,23 @@ class HubActivity : Activity() {
             else -> "Aus" to HubUi.DIM
         }
         addGrid(listOf(
-            tile("Bildschirmrand", borderStatus.first, borderStatus.second, TileArt.Kind.BORDER) {
+            tile(
+                "Bildschirmrand", borderStatus.first, borderStatus.second, TileArt.Kind.BORDER,
+                toggle = ready && cfg.enabled,
+                onToggle = { on ->
+                    if (!GlowTileService.isReady(this)) {
+                        // Erst einrichten (Berechtigung fehlt)
+                        startActivity(Intent(this, EdgeGlowActivity::class.java))
+                        false
+                    } else {
+                        GlowConfig.load(this).copy(enabled = on).save(this)
+                        OverlayService.sync(this)
+                        GlowTileService.requestUpdate(this)
+                        buildUi()
+                        true
+                    }
+                }
+            ) {
                 startActivity(Intent(this, EdgeGlowActivity::class.java))
             }
         ))
@@ -101,17 +117,21 @@ class HubActivity : Activity() {
         }
     }
 
+    /** Kachel mit optionalem An/Aus-Schalter oben rechts (onToggle gibt false zurück, wenn abgelehnt). */
+    @Suppress("UseSwitchCompatOrMaterialCode")
     private fun tile(
         title: String,
         status: String,
         statusColor: Int,
         art: TileArt.Kind,
         dimmed: Boolean = false,
+        toggle: Boolean? = null,
+        onToggle: ((Boolean) -> Boolean)? = null,
         onClick: () -> Unit,
     ): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(18), dp(16), dp(16))
+            setPadding(dp(20), dp(18), dp(14), dp(16))
             background = GradientDrawable().apply {
                 cornerRadius = dp(26).toFloat()
                 setColor(HubUi.CARD)
@@ -119,7 +139,32 @@ class HubActivity : Activity() {
             setOnClickListener { onClick() }
             if (dimmed) alpha = 0.55f
         }
-        card.addView(TileArt(this, art), LinearLayout.LayoutParams(dp(110), dp(66)))
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        top.addView(TileArt(this, art), LinearLayout.LayoutParams(0, dp(66), 1f))
+        if (toggle != null && onToggle != null) {
+            val sw = android.widget.Switch(this).apply {
+                isChecked = toggle
+                thumbTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.parseColor("#B0B0C0"))
+                )
+                trackTintList = android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(HubUi.OK, android.graphics.Color.parseColor("#3A3A40"))
+                )
+            }
+            sw.setOnCheckedChangeListener { button, on ->
+                if (!onToggle(on)) {
+                    button.setOnCheckedChangeListener(null)
+                    button.isChecked = !on
+                }
+            }
+            top.addView(sw, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        card.addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         card.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
         card.addView(HubUi.text(this, title, 18f, HubUi.TEXT).apply {
             maxLines = 1
