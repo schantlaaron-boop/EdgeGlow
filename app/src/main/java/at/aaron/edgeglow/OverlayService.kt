@@ -138,7 +138,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private fun buildNotification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm?.getNotificationChannel(CHANNEL) == null) {
-            val ch = NotificationChannel(CHANNEL, "EdgeGlow läuft", NotificationManager.IMPORTANCE_LOW).apply {
+            val ch = NotificationChannel(CHANNEL, "Bildschirmrand läuft", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Hält den leuchtenden Rand dauerhaft aktiv"
                 setShowBadge(false)
             }
@@ -146,12 +146,12 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
         val pi = PendingIntent.getActivity(
             this, 0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, EdgeGlowActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle("EdgeGlow ist aktiv")
+            .setContentTitle("Bildschirmrand ist aktiv")
             .setContentText("Tippen für Einstellungen")
             .setContentIntent(pi)
             .setOngoing(true)

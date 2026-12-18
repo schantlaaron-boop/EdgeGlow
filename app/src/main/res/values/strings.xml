@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">EdgeGlow</string>
-    <string name="service_label">EdgeGlow Bildschirmrand</string>
-    <string name="tile_label">EdgeGlow</string>
+    <string name="app_name">Scharfers Hub</string>
+    <string name="service_label">Scharfers Hub – Bildschirmrand</string>
+    <string name="tile_label">Bildschirmrand</string>
     <string name="service_summary">Zeichnet einen leuchtenden Rand um den Bildschirm.</string>
-    <string name="service_description">EdgeGlow nutzt diesen Dienst nur, um einen leuchtenden Farbrand über allen Apps anzuzeigen (wie bei Siri oder Gemini). Es werden keine Bildschirminhalte gelesen und keine Eingaben ausgeführt.</string>
+    <string name="service_description">Scharfers Hub nutzt diesen Dienst nur, um einen leuchtenden Farbrand über allen Apps anzuzeigen (wie bei Siri oder Gemini). Es werden keine Bildschirminhalte gelesen und keine Eingaben ausgeführt.</string>
 </resources>

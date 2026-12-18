@@ -29,24 +29,24 @@ jobs:
 
       - name: Rename APKs
         run: |
-          cp app/build/outputs/apk/release/app-release.apk EdgeGlow.apk
+          cp app/build/outputs/apk/release/app-release.apk ScharfersHub.apk
           cp wallpaper/build/outputs/apk/release/wallpaper-release.apk Aura.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: apks
           path: |
-            EdgeGlow.apk
+            ScharfersHub.apk
             Aura.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: EdgeGlow 1.0.${{ github.run_number }}
-          body: "APK herunterladen, am Handy öffnen und installieren. Updates einfach drüber installieren."
+          name: Scharfers Hub 1.0.${{ github.run_number }}
+          body: "ScharfersHub.apk installieren – Live-Hintergründe sind schon drin und lassen sich direkt im Hub installieren."
           files: |
-            EdgeGlow.apk
+            ScharfersHub.apk
             Aura.apk
           make_latest: true
 
@@ -55,7 +55,7 @@ jobs:
         run: |
           mkdir -p /tmp/s
           tail -n 400 build.log > /tmp/s/build.log 2>/dev/null || echo "no log" > /tmp/s/build.log
-          cp EdgeGlow.apk Aura.apk /tmp/s/ 2>/dev/null || true
+          cp ScharfersHub.apk Aura.apk /tmp/s/ 2>/dev/null || true
           echo "run=${{ github.run_number }} sha=${{ github.sha }} result=${{ job.status }}" > /tmp/s/status.txt
           cd /tmp/s
           git init -q

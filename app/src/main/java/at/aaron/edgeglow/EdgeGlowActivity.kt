@@ -30,7 +30,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 
-class MainActivity : Activity() {
+class EdgeGlowActivity : Activity() {
 
     private lateinit var cfg: GlowConfig
     private lateinit var scroll: ScrollView
@@ -40,9 +40,9 @@ class MainActivity : Activity() {
     private var insetBottom = 0
 
     // ------------------------------------------------------------ Farben der Oberfläche
-    private val bg = Color.parseColor("#08080C")
-    private val cardBg = Color.parseColor("#15151D")
-    private val cardStroke = Color.parseColor("#22222E")
+    private val bg = HubUi.BG
+    private val cardBg = HubUi.CARD
+    private val cardStroke = HubUi.CARD_STROKE
     private val textMain = Color.parseColor("#F2F2F7")
     private val textDim = Color.parseColor("#9A9AAE")
     private val accent = Color.parseColor("#B388FF")
@@ -113,7 +113,7 @@ class MainActivity : Activity() {
         content.addView(shapeCard())
         content.addView(animationCard())
         content.addView(tipsCard())
-        content.addView(text("EdgeGlow • made for Oppo Find X9 Pro", 12f, textDim).apply {
+        content.addView(text("Scharfers Hub • Bildschirmrand", 12f, textDim).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(12), 0, 0)
         })
@@ -121,22 +121,7 @@ class MainActivity : Activity() {
         scroll.post { scroll.scrollTo(0, y) }
     }
 
-    private fun header(): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(8), dp(6), dp(14))
-        }
-        val title = text("EdgeGlow", 34f, Color.WHITE, bold = true)
-        val w = title.paint.measureText("EdgeGlow")
-        title.paint.shader = LinearGradient(
-            0f, 0f, w, 0f,
-            intArrayOf(Color.parseColor("#FF4FD8"), Color.parseColor("#8E5CFF"), Color.parseColor("#3FA9FF"), Color.parseColor("#FF9F43")),
-            null, Shader.TileMode.CLAMP
-        )
-        box.addView(title)
-        box.addView(text("Leuchtender Bildschirmrand – dauerhaft, wie Siri & Gemini.", 14f, textDim))
-        return box
-    }
+    private fun header(): View = HubUi.header(this, "Bildschirmrand", "Leuchtender Rand wie bei Siri & Gemini") { finish() }
 
     private fun statusCard(): View {
         val card = card()

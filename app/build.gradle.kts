@@ -43,3 +43,14 @@ android {
         jvmTarget = "17"
     }
 }
+
+// Live-Hintergrund-APKs direkt im Hub mitliefern (assets/wallpapers/*.apk)
+val wallpaperAssetsDir = layout.buildDirectory.dir("generated/wallpaperAssets")
+val copyWallpaperApks = tasks.register<Copy>("copyWallpaperApks") {
+    dependsOn(":wallpaper:assembleRelease")
+    from(project(":wallpaper").layout.buildDirectory.file("outputs/apk/release/wallpaper-release.apk"))
+    into(wallpaperAssetsDir.map { it.dir("wallpapers") })
+    rename { "aura.apk" }
+}
+android.sourceSets.getByName("main").assets.srcDir(wallpaperAssetsDir)
+tasks.named("preBuild") { dependsOn(copyWallpaperApks) }
