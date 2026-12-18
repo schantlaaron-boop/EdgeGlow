@@ -62,6 +62,7 @@ data class GlowConfig(
         get() = !calibrate && (breathe || (speed > 0 && mode != GlowMode.SOLID))
 
     fun save(ctx: Context) {
+        // commit() statt apply(): der Rand läuft in einem eigenen Prozess und liest direkt von der Platte
         prefs(ctx).edit()
             .putBoolean(K_ENABLED, enabled)
             .putString(K_MODE, mode.name)
@@ -79,7 +80,7 @@ data class GlowConfig(
             .putBoolean(K_BREATHE, breathe)
             .putInt(K_FPS, fps)
             .putString(K_ENGINE, engine.name)
-            .apply()
+            .commit()
     }
 
     companion object {
@@ -105,8 +106,9 @@ data class GlowConfig(
             0xFFFF4FD8.toInt(), 0xFF8E5CFF.toInt(), 0xFF3FA9FF.toInt(), 0xFFFF9F43.toInt()
         )
 
+        @Suppress("DEPRECATION")
         fun prefs(ctx: Context): SharedPreferences =
-            ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_MULTI_PROCESS)
 
         fun load(ctx: Context): GlowConfig = load(prefs(ctx))
 

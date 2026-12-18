@@ -89,7 +89,10 @@ class MainActivity : Activity() {
     }
 
     private fun applyPadding() {
-        content.setPadding(dp(16), insetTop + dp(12), dp(16), insetBottom + dp(28))
+        // Statusleiste freihalten, damit nichts darunter durchscrollt
+        scroll.setPadding(0, insetTop, 0, 0)
+        scroll.clipToPadding = true
+        content.setPadding(dp(16), dp(12), dp(16), insetBottom + dp(28))
     }
 
     // ------------------------------------------------------------ Aufbau

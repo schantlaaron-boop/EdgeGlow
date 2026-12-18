@@ -42,6 +42,8 @@
         <service
             android:name=".OverlayService"
             android:exported="false"
+            android:process=":glow"
+            android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -51,6 +53,7 @@
         <service
             android:name=".WatchdogJob"
             android:exported="false"
+            android:process=":glow"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <receiver

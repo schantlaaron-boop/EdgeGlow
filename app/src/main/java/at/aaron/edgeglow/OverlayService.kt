@@ -69,6 +69,12 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Jeder startForegroundService-Aufruf verlangt erneut startForeground()
+        try {
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } catch (e: Throwable) {
+            CrashLog.write(this, "Vordergrunddienst erneuern", e)
+        }
         refresh()
         return START_STICKY
     }
@@ -161,9 +167,10 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             val cfg = GlowConfig.load(ctx)
             val want = cfg.enabled && cfg.engine == Engine.OVERLAY && Settings.canDrawOverlays(ctx)
             try {
+                // Der Dienst läuft in einem eigenen Prozess – jeder Aufruf liefert ihm die neuen Einstellungen.
                 if (want) {
-                    if (!running) ctx.startForegroundService(Intent(ctx, OverlayService::class.java))
-                } else if (running) {
+                    ctx.startForegroundService(Intent(ctx, OverlayService::class.java))
+                } else {
                     ctx.stopService(Intent(ctx, OverlayService::class.java))
                 }
             } catch (e: Throwable) {
