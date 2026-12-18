@@ -27,13 +27,17 @@ jobs:
           set -o pipefail
           ./gradlew assembleRelease --stacktrace --no-daemon 2>&1 | tee build.log
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk EdgeGlow.apk
+      - name: Rename APKs
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk EdgeGlow.apk
+          cp wallpaper/build/outputs/apk/release/wallpaper-release.apk Aura.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: EdgeGlow-apk
-          path: EdgeGlow.apk
+          name: apks
+          path: |
+            EdgeGlow.apk
+            Aura.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -41,7 +45,9 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: EdgeGlow 1.0.${{ github.run_number }}
           body: "APK herunterladen, am Handy öffnen und installieren. Updates einfach drüber installieren."
-          files: EdgeGlow.apk
+          files: |
+            EdgeGlow.apk
+            Aura.apk
           make_latest: true
 
       - name: Report build status
@@ -49,7 +55,7 @@ jobs:
         run: |
           mkdir -p /tmp/s
           tail -n 400 build.log > /tmp/s/build.log 2>/dev/null || echo "no log" > /tmp/s/build.log
-          cp EdgeGlow.apk /tmp/s/ 2>/dev/null || true
+          cp EdgeGlow.apk Aura.apk /tmp/s/ 2>/dev/null || true
           echo "run=${{ github.run_number }} sha=${{ github.sha }} result=${{ job.status }}" > /tmp/s/status.txt
           cd /tmp/s
           git init -q

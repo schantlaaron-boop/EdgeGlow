@@ -24,3 +24,15 @@ Gebaut für das **Oppo Find X9 Pro** (ColorOS 16 / Android 16), läuft auf jedem
 - Overlay über einen `AccessibilityService` (`TYPE_ACCESSIBILITY_OVERLAY`) – liest **keine** Bildschirminhalte
 - Leuchten per GPU-Weichzeichner (`RenderEffect`), Verläufe als rotierender `SweepGradient`
 - Jeder Push auf `main` baut per GitHub Actions automatisch eine signierte APK und veröffentlicht sie als Release
+
+---
+
+# Aura 🌌 (Live-Hintergrund)
+
+Zweite App im Repo (`wallpaper/`): fließende, leuchtende Farbwolken als Live-Hintergrund.
+- Paletten: Tageszeit (automatisch), Siri, Ozean, Sunset, Lava, Mint, Galaxy, Mono
+- Reagiert auf Akku (Laden = schneller & pulsierend), Lichtwelle bei Berührung, Parallax beim Wischen
+- Liefert seine Farben an Material You
+- Zeichnet nur, wenn sichtbar; Standbild-Modus, Bildrate einstellbar, Energiesparmodus
+
+Installieren: `Aura.apk` aus den Releases → App öffnen → **Als Hintergrund festlegen**.

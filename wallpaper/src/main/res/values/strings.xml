@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aura</string>
+    <string name="wallpaper_name">Aura</string>
+    <string name="author">Aaron</string>
+    <string name="wallpaper_description">Fließende, leuchtende Farbwolken. Reagiert auf Tageszeit, Akku und Berührung.</string>
+</resources>
