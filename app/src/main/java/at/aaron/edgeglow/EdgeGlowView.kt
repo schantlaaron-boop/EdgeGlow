@@ -24,7 +24,7 @@ import kotlin.math.sin
 
 /**
  * Zeichnet den leuchtenden Rand – auf Akku optimiert:
- *  - Das weiche Leuchten wird nur EINMAL (bei Größen-/Formänderung) in viertel Auflösung
+ *  - Das weiche Leuchten wird nur EINMAL (bei Größen-/Formänderung) in voller Auflösung
  *    als Alpha-Maske weichgezeichnet. Pro Bild wird die Maske nur noch eingefärbt.
  *  - Gezeichnet wird nur im schmalen Randstreifen, nicht über den ganzen Bildschirm.
  *  - Die Animation weckt die CPU nur so oft wie die eingestellte Bildrate, nicht bei jedem Display-Takt.
@@ -50,7 +50,8 @@ class EdgeGlowView(context: Context) : View(context) {
     // Vorberechnete, weichgezeichnete Glow-Maske (viertel Auflösung)
     private var glowMask: Bitmap? = null
     private var maskKey = ""
-    private val maskScaleInv = 4 // Maske hat 1/4 der Auflösung
+    // Maske in voller Auflösung; nur bei sehr großem Weichzeichner halbe Auflösung (dort unsichtbar)
+    private var maskScaleInv = 1
     private val bands = ArrayList<Pair<Rect, RectF>>(4)
 
     private val startTime = SystemClock.uptimeMillis()
@@ -164,7 +165,7 @@ class EdgeGlowView(context: Context) : View(context) {
         rebuildGlowMask()
     }
 
-    /** Berechnet das weiche Leuchten einmalig als Alpha-Maske in viertel Auflösung. */
+    /** Berechnet das weiche Leuchten einmalig als Alpha-Maske (volle Auflösung). */
     private fun rebuildGlowMask() {
         val w = width
         val h = height
@@ -179,6 +180,7 @@ class EdgeGlowView(context: Context) : View(context) {
             "${config.smoothing}|${config.edgeOffsetHalfDp}"
         if (key == maskKey && glowMask != null) return
 
+        maskScaleInv = if (glowBlurPx() >= 120f) 2 else 1
         val s = 1f / maskScaleInv
         val bw = ceil(w * s).toInt().coerceAtLeast(1)
         val bh = ceil(h * s).toInt().coerceAtLeast(1)
