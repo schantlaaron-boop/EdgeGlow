@@ -67,37 +67,90 @@ class HubActivity : Activity() {
 
         content.addView(HubUi.header(this, "Scharfers Hub", "Deine Tools", null))
 
-        content.addView(HubUi.sectionLabel(this, "Funktionen"))
+        content.addView(HubUi.sectionLabel(this, "Module"))
         val cfg = GlowConfig.load(this)
+        val mods = ModuleConfig.load(this)
         val ready = GlowTileService.isReady(this)
         val borderStatus = when {
             !ready -> "Einrichten" to HubUi.WARN
             cfg.enabled -> "● An" to HubUi.OK
             else -> "Aus" to HubUi.DIM
         }
+        fun status(on: Boolean, ok: Boolean) = when {
+            !ok -> "Einrichten" to HubUi.WARN
+            on -> "● An" to HubUi.OK
+            else -> "Aus" to HubUi.DIM
+        }
+        val ringOk = Perms.overlay(this)
+        val rotOk = Perms.overlay(this) && Perms.usageAccess(this) && mods.rotateApps.isNotEmpty()
+        val ringSt = status(mods.ringEnabled, ringOk)
+        val rotSt = status(mods.rotateEnabled, rotOk)
+        val batSt = status(mods.batteryLog, true)
+
         addGrid(listOf(
             tile(
                 "Bildschirmrand", borderStatus.first, borderStatus.second, TileArt.Kind.BORDER,
                 toggle = ready && cfg.enabled,
                 onToggle = { on ->
                     if (!GlowTileService.isReady(this)) {
-                        // Erst einrichten (Berechtigung fehlt)
-                        startActivity(Intent(this, EdgeGlowActivity::class.java))
-                        false
+                        startActivity(Intent(this, EdgeGlowActivity::class.java)); false
                     } else {
                         GlowConfig.load(this).copy(enabled = on).save(this)
-                        OverlayService.sync(this)
-                        GlowTileService.requestUpdate(this)
-                        buildUi()
-                        true
+                        afterToggle(); true
                     }
                 }
-            ) {
-                startActivity(Intent(this, EdgeGlowActivity::class.java))
-            }
+            ) { startActivity(Intent(this, EdgeGlowActivity::class.java)) },
+            tile(
+                "Kamera-Ring", ringSt.first, ringSt.second, TileArt.Kind.RING,
+                toggle = mods.ringEnabled && ringOk,
+                onToggle = { on ->
+                    if (!Perms.overlay(this)) {
+                        startActivity(Intent(this, RingActivity::class.java)); false
+                    } else {
+                        ModuleConfig.load(this).copy(ringEnabled = on).save(this)
+                        afterToggle(); true
+                    }
+                }
+            ) { startActivity(Intent(this, RingActivity::class.java)) },
+            tile(
+                "Auto-Rotation", rotSt.first, rotSt.second, TileArt.Kind.ROTATE,
+                toggle = mods.rotateEnabled && rotOk,
+                onToggle = { on ->
+                    val m = ModuleConfig.load(this)
+                    if (!Perms.overlay(this) || !Perms.usageAccess(this) || m.rotateApps.isEmpty()) {
+                        startActivity(Intent(this, RotationActivity::class.java)); false
+                    } else {
+                        m.copy(rotateEnabled = on).save(this)
+                        afterToggle(); true
+                    }
+                }
+            ) { startActivity(Intent(this, RotationActivity::class.java)) },
+            tile(
+                "Akku-Statistik", batSt.first, batSt.second, TileArt.Kind.BATTERY,
+                toggle = mods.batteryLog,
+                onToggle = { on ->
+                    ModuleConfig.load(this).copy(batteryLog = on).save(this)
+                    if (on) BatteryLog.sample(this)
+                    afterToggle(); true
+                }
+            ) { startActivity(Intent(this, BatteryActivity::class.java)) },
+        ))
+
+        content.addView(HubUi.sectionLabel(this, "Werkzeuge"))
+        addGrid(listOf(
+            tile("Lautstärke", "Alle Regler", HubUi.DIM, TileArt.Kind.VOLUME) { startActivity(Intent(this, VolumeActivity::class.java)) },
+            tile("Bildschirmzeit", "Heute & Woche", HubUi.DIM, TileArt.Kind.SCREENTIME) { startActivity(Intent(this, ScreenTimeActivity::class.java)) },
+            tile("QR-Code", "Scannen & erstellen", HubUi.DIM, TileArt.Kind.QR) { startActivity(Intent(this, QrActivity::class.java)) },
+            tile("Messen", "Lineal & Wasserwaage", HubUi.DIM, TileArt.Kind.MEASURE) { startActivity(Intent(this, MeasureActivity::class.java)) },
         ))
 
         scroll.post { scroll.scrollTo(0, y) }
+    }
+
+    private fun afterToggle() {
+        OverlayService.sync(this)
+        GlowTileService.requestUpdate(this)
+        buildUi()
     }
 
     private fun addGrid(tiles: List<View>) {

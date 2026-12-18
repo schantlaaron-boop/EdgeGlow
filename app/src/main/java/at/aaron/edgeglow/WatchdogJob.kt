@@ -10,7 +10,8 @@ import android.content.Context
 /** Prüft regelmäßig, ob der Rand noch läuft, und startet ihn sonst neu. */
 class WatchdogJob : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
-        if (!OverlayService.running) CrashLog.note(this, "Wächter: Rand war beendet → Neustart")
+        BatteryLog.sample(this)
+        if (!OverlayService.running && OverlayService.wanted(this)) CrashLog.note(this, "Wächter: Dienst war beendet → Neustart")
         OverlayService.sync(this)
         return false
     }

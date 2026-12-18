@@ -24,14 +24,22 @@ import android.view.WindowManager
 class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeListener {
 
     private var controller: OverlayController? = null
+    private var ring: CameraRing? = null
+    private var rotation: RotationController? = null
+    private var lastBatteryLevel = -1
     private var prefs: SharedPreferences? = null
     private var receiverRegistered = false
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> controller?.setPaused(true)
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> controller?.setPaused(false)
+                Intent.ACTION_SCREEN_OFF -> {
+                    controller?.setPaused(true); ring?.setPaused(true); rotation?.setPaused(true)
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    controller?.setPaused(false); ring?.setPaused(false); rotation?.setPaused(false)
+                }
+                Intent.ACTION_BATTERY_CHANGED -> onBattery(intent)
                 android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
                     val pm = getSystemService(android.os.PowerManager::class.java)
                     controller?.setSystemPowerSave(pm?.isPowerSaveMode == true)
@@ -54,12 +62,15 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
         try {
             controller = OverlayController(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, 0.8f)
+            ring = CameraRing(this)
+            rotation = RotationController(this)
             prefs = GlowConfig.prefs(this).also { it.registerOnSharedPreferenceChangeListener(this) }
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                addAction(Intent.ACTION_BATTERY_CHANGED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -95,15 +106,34 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         refresh()
     }
 
+    private fun onBattery(i: Intent) {
+        val level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        if (level < 0 || scale <= 0) return
+        val status = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == android.os.BatteryManager.BATTERY_STATUS_FULL
+        val pct = level * 100 / scale
+        ring?.onBattery(pct / 100f, charging)
+        if (pct != lastBatteryLevel) {
+            lastBatteryLevel = pct
+            if (ModuleConfig.load(this).batteryLog) {
+                BatteryLog.record(
+                    this,
+                    BatterySample(System.currentTimeMillis(), pct, charging, i.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0))
+                )
+            }
+        }
+    }
+
     private fun refresh() {
         try {
             val cfg = GlowConfig.load(this)
-            if (cfg.enabled && cfg.engine == Engine.OVERLAY && Settings.canDrawOverlays(this)) {
-                controller?.show(cfg)
-            } else {
-                controller?.hide()
-                stopSelf()
-            }
+            val mods = ModuleConfig.load(this)
+            if (borderWanted(this, cfg)) controller?.show(cfg) else controller?.hide()
+            ring?.update(mods)
+            rotation?.update(mods)
+            if (!wanted(this)) stopSelf()
         } catch (e: Throwable) {
             CrashLog.write(this, "Overlay aktualisieren", e)
         }
@@ -113,12 +143,13 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         controller?.reapply(GlowConfig.load(this))
+        ring?.reattach()
     }
 
     override fun onDestroy() {
         CrashLog.note(this, "Overlay-Dienst beendet")
         val cfg = GlowConfig.load(this)
-        if (cfg.enabled && cfg.engine == Engine.OVERLAY) WatchdogJob.scheduleSoon(this)
+        if (wanted(this)) WatchdogJob.scheduleSoon(this)
         prefs?.unregisterOnSharedPreferenceChangeListener(this)
         prefs = null
         if (receiverRegistered) {
@@ -130,29 +161,42 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         }
         controller?.hide()
         controller = null
+        ring?.detach()
+        ring = null
+        rotation?.stop()
+        rotation = null
         running = false
         GlowTileService.requestUpdate(this)
         super.onDestroy()
     }
 
+    private fun activeSummary(): String {
+        val parts = ArrayList<String>()
+        if (borderWanted(this)) parts.add("Bildschirmrand")
+        val m = ModuleConfig.load(this)
+        if (m.ringEnabled) parts.add("Kamera-Ring")
+        if (m.rotateEnabled) parts.add("Auto-Rotation")
+        return if (parts.isEmpty()) "Tippen für den Hub" else parts.joinToString(" · ")
+    }
+
     private fun buildNotification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm?.getNotificationChannel(CHANNEL) == null) {
-            val ch = NotificationChannel(CHANNEL, "Bildschirmrand läuft", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Hält den leuchtenden Rand dauerhaft aktiv"
+            val ch = NotificationChannel(CHANNEL, "Module laufen", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Hält Bildschirmrand, Kamera-Ring und Auto-Rotation aktiv"
                 setShowBadge(false)
             }
             nm?.createNotificationChannel(ch)
         }
         val pi = PendingIntent.getActivity(
             this, 0,
-            Intent(this, EdgeGlowActivity::class.java),
+            Intent(this, HubActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle("Bildschirmrand ist aktiv")
-            .setContentText("Tippen für Einstellungen")
+            .setContentTitle("Scharfers Hub ist aktiv")
+            .setContentText(activeSummary())
             .setContentIntent(pi)
             .setOngoing(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -167,10 +211,22 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         var running = false
             private set
 
+        fun borderWanted(ctx: Context, cfg: GlowConfig = GlowConfig.load(ctx)): Boolean =
+            cfg.enabled && cfg.engine == Engine.OVERLAY && Settings.canDrawOverlays(ctx)
+
+        /** Braucht irgendein Modul den Hintergrund-Dienst? */
+        fun wanted(ctx: Context): Boolean {
+            val m = ModuleConfig.load(ctx)
+            val overlay = Settings.canDrawOverlays(ctx)
+            return borderWanted(ctx) ||
+                (m.ringEnabled && overlay) ||
+                (m.rotateEnabled && overlay && Perms.usageAccess(ctx) && m.rotateApps.isNotEmpty())
+        }
+
         /** Startet oder stoppt den Overlay-Dienst passend zu den Einstellungen. */
         fun sync(ctx: Context) {
-            val cfg = GlowConfig.load(ctx)
-            val want = cfg.enabled && cfg.engine == Engine.OVERLAY && Settings.canDrawOverlays(ctx)
+            if (ModuleConfig.load(ctx).batteryLog) WatchdogJob.schedulePeriodic(ctx)
+            val want = wanted(ctx)
             try {
                 // Der Dienst läuft in einem eigenen Prozess – jeder Aufruf liefert ihm die neuen Einstellungen.
                 if (want) {
