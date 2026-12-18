@@ -41,6 +41,8 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun onCreate() {
         super.onCreate()
         running = true
+        CrashLog.note(this, "Overlay-Dienst gestartet")
+        WatchdogJob.schedulePeriodic(this)
         try {
             startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } catch (e: Throwable) {
@@ -71,6 +73,13 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // App wurde aus "Zuletzt verwendet" weggewischt → gleich wieder starten
+        CrashLog.note(this, "App weggewischt → Rand wird neu gestartet")
+        WatchdogJob.scheduleSoon(this)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         refresh()
     }
@@ -96,6 +105,9 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     override fun onDestroy() {
+        CrashLog.note(this, "Overlay-Dienst beendet")
+        val cfg = GlowConfig.load(this)
+        if (cfg.enabled && cfg.engine == Engine.OVERLAY) WatchdogJob.scheduleSoon(this)
         prefs?.unregisterOnSharedPreferenceChangeListener(this)
         prefs = null
         if (receiverRegistered) {
@@ -115,7 +127,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private fun buildNotification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm?.getNotificationChannel(CHANNEL) == null) {
-            val ch = NotificationChannel(CHANNEL, "EdgeGlow läuft", NotificationManager.IMPORTANCE_MIN).apply {
+            val ch = NotificationChannel(CHANNEL, "EdgeGlow läuft", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Hält den leuchtenden Rand dauerhaft aktiv"
                 setShowBadge(false)
             }
@@ -132,6 +144,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             .setContentText("Tippen für Einstellungen")
             .setContentIntent(pi)
             .setOngoing(true)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
 

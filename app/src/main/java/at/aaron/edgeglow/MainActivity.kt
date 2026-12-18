@@ -68,6 +68,11 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(scroll)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
         buildUi()
     }
 
@@ -402,27 +407,57 @@ class MainActivity : Activity() {
     private fun tipsCard(): View {
         val card = card()
         card.addView(sectionTitle("Dauerhaft auf ColorOS"))
+        card.addView(text("ColorOS beendet Hintergrund-Apps sehr aggressiv. Hak alles ab, dann bleibt der Rand:", 13f, textDim).apply {
+            setPadding(0, dp(6), 0, dp(6))
+        })
+
+        val notifOk = android.os.Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        card.addView(checkRow("Benachrichtigungen erlaubt", notifOk, "Erlauben") {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        })
+
         val pm = getSystemService(PowerManager::class.java)
-        val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        val battOk = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        card.addView(checkRow("Akku-Optimierung aus", battOk, "Ausschalten") {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            } catch (e: Exception) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        })
+
         card.addView(text(
-            "ColorOS beendet gerne Hintergrund-Apps. Damit der Rand immer bleibt:\n" +
-                "• Akku-Optimierung für EdgeGlow ausschalten\n" +
-                "• App-Info → Akkunutzung → „Hintergrundaktivität erlauben“\n" +
-                "• Optional: Kachel „EdgeGlow“ in die Schnelleinstellungen ziehen",
+            "Diese zwei kann Android nicht prüfen, bitte selbst machen:\n" +
+                "• App-Info → Akkunutzung → „Automatischen Start erlauben“ und „Hintergrundaktivität erlauben“ einschalten\n" +
+                "• In „Zuletzt verwendet“ die EdgeGlow-Karte nach unten ziehen bzw. ⋮ → „Sperren“ (Schloss), damit „Alle schließen“ sie nicht beendet",
             13f, textDim
-        ).apply { setPadding(0, dp(6), 0, dp(12)) })
-        if (ignoring) {
-            card.addView(text("✓ Akku-Optimierung ist aus", 13f, ok, bold = true))
-        } else {
-            card.addView(button("Akku-Optimierung ausschalten", filled = false) {
-                try {
-                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-                } catch (e: Exception) {
-                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        ).apply { setPadding(0, dp(12), 0, dp(12)) })
+        card.addView(button("App-Info öffnen", filled = false) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        })
+        return card
+    }
+
+    private fun checkRow(title: String, done: Boolean, action: String, onClick: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        row.addView(text(if (done) "✓  $title" else "✗  $title", 14f, if (done) ok else warn, bold = true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (!done) {
+            row.addView(text(action, 13f, Color.BLACK, bold = true).apply {
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(accent)
                 }
+                setOnClickListener { onClick() }
             })
         }
-        return card
+        return row
     }
 
     // ------------------------------------------------------------ Speichern

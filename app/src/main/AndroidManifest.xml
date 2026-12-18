@@ -48,6 +48,11 @@
                 android:value="Dauerhafter leuchtender Bildschirmrand (Overlay)" />
         </service>
 
+        <service
+            android:name=".WatchdogJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
