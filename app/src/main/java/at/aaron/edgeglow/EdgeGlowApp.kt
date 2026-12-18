@@ -37,6 +37,16 @@ object CrashLog {
         }
     }
 
+    fun note(ctx: Context, msg: String) {
+        try {
+            val time = SimpleDateFormat("dd.MM. HH:mm:ss", Locale.GERMANY).format(Date())
+            val f = file(ctx)
+            val old = if (f.exists()) f.readText().takeLast(6000) else ""
+            f.writeText("[$time] $msg\n" + old)
+        } catch (ignored: Throwable) {
+        }
+    }
+
     fun read(ctx: Context): String? {
         val f = file(ctx)
         return if (f.exists()) f.readText().ifBlank { null } else null

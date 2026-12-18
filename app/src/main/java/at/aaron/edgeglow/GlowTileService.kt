@@ -18,12 +18,13 @@ class GlowTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (!GlowService.isRunning) {
+        if (!isReady(this)) {
             openApp()
             return
         }
         val cfg = GlowConfig.load(this)
         cfg.copy(enabled = !cfg.enabled).save(this)
+        OverlayService.sync(this)
         updateTile()
     }
 
@@ -43,10 +44,11 @@ class GlowTileService : TileService() {
 
     private fun updateTile() {
         val tile = qsTile ?: return
-        val on = GlowService.isRunning && GlowConfig.load(this).enabled
+        val ready = isReady(this)
+        val on = ready && GlowConfig.load(this).enabled
         tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.subtitle = when {
-            !GlowService.isRunning -> "Dienst aus"
+            !ready -> "Einrichten"
             on -> "An"
             else -> "Aus"
         }
@@ -54,6 +56,11 @@ class GlowTileService : TileService() {
     }
 
     companion object {
+        fun isReady(ctx: Context): Boolean = when (GlowConfig.load(ctx).engine) {
+            Engine.OVERLAY -> android.provider.Settings.canDrawOverlays(ctx)
+            Engine.A11Y -> GlowService.isRunning
+        }
+
         fun requestUpdate(ctx: Context) {
             try {
                 TileService.requestListeningState(ctx, ComponentName(ctx, GlowTileService::class.java))

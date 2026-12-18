@@ -74,6 +74,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         cfg = GlowConfig.load(this)
+        OverlayService.sync(this)
         buildUi()
     }
 
@@ -125,40 +126,76 @@ class MainActivity : Activity() {
 
     private fun statusCard(): View {
         val card = card()
-        val running = GlowService.isRunning
-        if (running) {
-            card.addView(text("● Dienst aktiv", 16f, ok, bold = true))
-            card.addView(text("Der Rand läuft systemweit über allen Apps und startet nach einem Neustart automatisch.", 13f, textDim).apply {
-                setPadding(0, dp(4), 0, dp(12))
+        card.addView(sectionTitle("Modus"))
+
+        val engines = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(10))
+        }
+        for ((e, label) in listOf(Engine.OVERLAY to "Overlay (empfohlen)", Engine.A11Y to "Bedienungshilfe")) {
+            val sel = cfg.engine == e
+            engines.addView(text(label, 13f, if (sel) Color.BLACK else textMain, bold = sel).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (sel) accent else Color.parseColor("#1F1F2A"))
+                }
+                setOnClickListener { update(rebuild = true) { copy(engine = e) } }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(3); marginEnd = dp(3)
             })
-            card.addView(switchRow("Rand anzeigen", null, cfg.enabled) { on -> update { copy(enabled = on) } })
+        }
+        card.addView(engines)
+
+        if (cfg.engine == Engine.OVERLAY) {
+            if (Settings.canDrawOverlays(this)) {
+                card.addView(text("● Bereit", 16f, ok, bold = true))
+                card.addView(text(
+                    "Der Rand liegt über allen Apps und startet nach einem Neustart automatisch. Eine kleine Benachrichtigung hält ihn am Leben.",
+                    13f, textDim
+                ).apply { setPadding(0, dp(4), 0, dp(4)) })
+                card.addView(switchRow("Rand anzeigen", null, cfg.enabled) { on -> update { copy(enabled = on) } })
+            } else {
+                card.addView(text("● Eine Berechtigung fehlt", 16f, warn, bold = true))
+                card.addView(text(
+                    "Erlaube EdgeGlow „Über anderen Apps anzeigen“. Dafür ist keine Bedienungshilfe nötig, Play Protect blockiert das nicht.",
+                    13f, textDim
+                ).apply { setPadding(0, dp(4), 0, dp(12)) })
+                card.addView(button("Über anderen Apps anzeigen erlauben", filled = true) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                })
+            }
         } else {
-            card.addView(text("● Dienst ist aus", 16f, warn, bold = true))
-            card.addView(text(
-                "Damit der Rand über allem (auch Statusleiste & Sperrbildschirm) liegt, braucht EdgeGlow die Bedienungshilfe-Berechtigung. Es werden keine Inhalte gelesen.",
-                13f, textDim
-            ).apply { setPadding(0, dp(4), 0, dp(12)) })
-            card.addView(button("1. Bedienungshilfen öffnen", filled = true) {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            })
-            card.addView(text(
-                "Dort: Heruntergeladene Apps → EdgeGlow → einschalten.\n\nIst der Schalter ausgegraut („Eingeschränkte Einstellung“)? Dann:",
-                13f, textDim
-            ).apply { setPadding(0, dp(10), 0, dp(10)) })
-            card.addView(button("2. App-Info öffnen", filled = false) {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            })
-            card.addView(text(
-                "Oben rechts ⋮ → „Eingeschränkte Einstellungen zulassen“, danach Schritt 1 wiederholen.",
-                13f, textDim
-            ).apply { setPadding(0, dp(10), 0, 0) })
+            if (GlowService.isRunning) {
+                card.addView(text("● Dienst aktiv", 16f, ok, bold = true))
+                card.addView(text("Der Rand liegt auch über Sperrbildschirm und Statusleiste.", 13f, textDim).apply {
+                    setPadding(0, dp(4), 0, dp(4))
+                })
+                card.addView(switchRow("Rand anzeigen", null, cfg.enabled) { on -> update { copy(enabled = on) } })
+            } else {
+                card.addView(text("● Dienst ist aus", 16f, warn, bold = true))
+                card.addView(text(
+                    "Liegt auch über Sperrbildschirm & Statusleiste, wird aber auf manchen ColorOS-Geräten automatisch wieder abgeschaltet. Dann nimm den Overlay-Modus.",
+                    13f, textDim
+                ).apply { setPadding(0, dp(4), 0, dp(12)) })
+                card.addView(button("Bedienungshilfen öffnen", filled = true) {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                })
+                card.addView(text("Ausgegraut? App-Info → ⋮ → „Eingeschränkte Einstellungen zulassen“.", 13f, textDim).apply {
+                    setPadding(0, dp(10), 0, dp(10))
+                })
+                card.addView(button("App-Info öffnen", filled = false) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                })
+            }
         }
         return card
     }
 
     private fun errorCard(log: String): View {
         val card = card()
-        card.addView(text("⚠ Fehlerprotokoll", 16f, warn, bold = true))
+        card.addView(text("⚠ Protokoll", 16f, warn, bold = true))
         card.addView(text("Mach einen Screenshot davon oder tippe auf Kopieren und schick es dem Entwickler.", 13f, textDim).apply {
             setPadding(0, dp(4), 0, dp(8))
         })
@@ -264,7 +301,7 @@ class MainActivity : Activity() {
 
     private fun styleCard(): View {
         val card = card()
-        card.addView(sectionTitle("Modus"))
+        card.addView(sectionTitle("Effekt"))
 
         val modes = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -393,6 +430,7 @@ class MainActivity : Activity() {
     private fun update(rebuild: Boolean = false, block: GlowConfig.() -> GlowConfig) {
         cfg = cfg.block()
         cfg.save(this)
+        OverlayService.sync(this)
         if (rebuild) buildUi() else refreshPreview()
     }
 

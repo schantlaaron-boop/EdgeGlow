@@ -4,6 +4,18 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
 
+/** Wie der Rand auf den Bildschirm kommt. */
+enum class Engine {
+    /** "Über anderen Apps anzeigen" + Vordergrunddienst – braucht keine Bedienungshilfe. */
+    OVERLAY,
+    /** Bedienungshilfe-Overlay – liegt auch über Sperrbildschirm & Statusleiste. */
+    A11Y;
+
+    companion object {
+        fun from(name: String?): Engine = entries.firstOrNull { it.name == name } ?: OVERLAY
+    }
+}
+
 enum class GlowMode(val label: String) {
     SOLID("Einfarbig"),
     GRADIENT("Verlauf"),
@@ -36,6 +48,7 @@ data class GlowConfig(
     val breathe: Boolean = false,
     /** Max. Bilder pro Sekunde der Animation. */
     val fps: Int = 60,
+    val engine: Engine = Engine.OVERLAY,
 ) {
     val isAnimated: Boolean
         get() = breathe || (speed > 0 && mode != GlowMode.SOLID)
@@ -53,6 +66,7 @@ data class GlowConfig(
             .putInt(K_CORNER, cornerRadius)
             .putBoolean(K_BREATHE, breathe)
             .putInt(K_FPS, fps)
+            .putString(K_ENGINE, engine.name)
             .apply()
     }
 
@@ -69,6 +83,7 @@ data class GlowConfig(
         const val K_CORNER = "corner"
         const val K_BREATHE = "breathe"
         const val K_FPS = "fps"
+        const val K_ENGINE = "engine"
 
         val DEFAULT_COLORS = listOf(
             0xFFFF4FD8.toInt(), 0xFF8E5CFF.toInt(), 0xFF3FA9FF.toInt(), 0xFFFF9F43.toInt()
@@ -93,6 +108,7 @@ data class GlowConfig(
                 cornerRadius = p.getInt(K_CORNER, d.cornerRadius),
                 breathe = p.getBoolean(K_BREATHE, d.breathe),
                 fps = p.getInt(K_FPS, d.fps),
+                engine = Engine.from(p.getString(K_ENGINE, null)),
             )
         }
 

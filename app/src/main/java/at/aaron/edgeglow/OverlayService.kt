@@ -1,0 +1,168 @@
+package at.aaron.edgeglow
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.view.WindowManager
+
+/**
+ * Overlay-Modus: Vordergrunddienst + "Über anderen Apps anzeigen".
+ * Braucht keine Bedienungshilfe, wird daher von Play Protect / ColorOS nicht gesperrt.
+ */
+class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeListener {
+
+    private var controller: OverlayController? = null
+    private var prefs: SharedPreferences? = null
+    private var receiverRegistered = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> controller?.setPaused(true)
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> controller?.setPaused(false)
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        running = true
+        try {
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } catch (e: Throwable) {
+            CrashLog.write(this, "Vordergrunddienst starten", e)
+        }
+        try {
+            controller = OverlayController(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, 0.8f)
+            prefs = GlowConfig.prefs(this).also { it.registerOnSharedPreferenceChangeListener(this) }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenReceiver, filter)
+            }
+            receiverRegistered = true
+        } catch (e: Throwable) {
+            CrashLog.write(this, "Overlay-Dienst Start", e)
+        }
+        GlowTileService.requestUpdate(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        refresh()
+        return START_STICKY
+    }
+
+    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        refresh()
+    }
+
+    private fun refresh() {
+        try {
+            val cfg = GlowConfig.load(this)
+            if (cfg.enabled && cfg.engine == Engine.OVERLAY && Settings.canDrawOverlays(this)) {
+                controller?.show(cfg)
+            } else {
+                controller?.hide()
+                stopSelf()
+            }
+        } catch (e: Throwable) {
+            CrashLog.write(this, "Overlay aktualisieren", e)
+        }
+        GlowTileService.requestUpdate(this)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        controller?.reapply(GlowConfig.load(this))
+    }
+
+    override fun onDestroy() {
+        prefs?.unregisterOnSharedPreferenceChangeListener(this)
+        prefs = null
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(screenReceiver)
+            } catch (e: Exception) {
+            }
+            receiverRegistered = false
+        }
+        controller?.hide()
+        controller = null
+        running = false
+        GlowTileService.requestUpdate(this)
+        super.onDestroy()
+    }
+
+    private fun buildNotification(): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm?.getNotificationChannel(CHANNEL) == null) {
+            val ch = NotificationChannel(CHANNEL, "EdgeGlow läuft", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "Hält den leuchtenden Rand dauerhaft aktiv"
+                setShowBadge(false)
+            }
+            nm?.createNotificationChannel(ch)
+        }
+        val pi = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle("EdgeGlow ist aktiv")
+            .setContentText("Tippen für Einstellungen")
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL = "edgeglow_running"
+        private const val NOTIF_ID = 42
+
+        @Volatile
+        var running = false
+            private set
+
+        /** Startet oder stoppt den Overlay-Dienst passend zu den Einstellungen. */
+        fun sync(ctx: Context) {
+            val cfg = GlowConfig.load(ctx)
+            val want = cfg.enabled && cfg.engine == Engine.OVERLAY && Settings.canDrawOverlays(ctx)
+            try {
+                if (want) {
+                    if (!running) ctx.startForegroundService(Intent(ctx, OverlayService::class.java))
+                } else if (running) {
+                    ctx.stopService(Intent(ctx, OverlayService::class.java))
+                }
+            } catch (e: Throwable) {
+                CrashLog.write(ctx, "Overlay-Dienst starten", e)
+            }
+        }
+    }
+}
+
+/** Startet den Rand nach Neustart / App-Update wieder. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        OverlayService.sync(context)
+    }
+}
