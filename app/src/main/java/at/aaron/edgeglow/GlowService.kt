@@ -26,6 +26,10 @@ class GlowService : AccessibilityService(), SharedPreferences.OnSharedPreference
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> controller?.setPaused(true)
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> controller?.setPaused(false)
+                android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                    val pm = getSystemService(android.os.PowerManager::class.java)
+                    controller?.setSystemPowerSave(pm?.isPowerSaveMode == true)
+                }
             }
         }
     }
@@ -35,12 +39,18 @@ class GlowService : AccessibilityService(), SharedPreferences.OnSharedPreference
         instance = this
         CrashLog.note(this, "Bedienungshilfe verbunden")
         try {
+            // Keine Bedienungshilfe-Ereignisse empfangen – der Dienst soll nie unnötig aufwachen
+            serviceInfo = serviceInfo?.apply { eventTypes = 0 }
+        } catch (e: Throwable) {
+        }
+        try {
             controller = OverlayController(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 1f)
             prefs = GlowConfig.prefs(this).also { it.registerOnSharedPreferenceChangeListener(this) }
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)

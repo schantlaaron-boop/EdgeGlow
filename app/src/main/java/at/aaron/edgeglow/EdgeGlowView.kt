@@ -1,77 +1,69 @@
 package at.aaron.edgeglow
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.os.SystemClock
 import android.view.RoundedCorner
 import android.view.View
-import android.widget.FrameLayout
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Zeichnet den leuchtenden Rand. Besteht aus zwei Ebenen:
- *  - Glow-Ebene: breite Linie, per GPU (RenderEffect) weichgezeichnet
- *  - Kern-Ebene: scharfe, dünne Linie direkt am Bildschirmrand
- * Beide Ebenen teilen sich Pfad, Shader und Animationszustand.
+ * Zeichnet den leuchtenden Rand – auf Akku optimiert:
+ *  - Das weiche Leuchten wird nur EINMAL (bei Größen-/Formänderung) in viertel Auflösung
+ *    als Alpha-Maske weichgezeichnet. Pro Bild wird die Maske nur noch eingefärbt.
+ *  - Gezeichnet wird nur im schmalen Randstreifen, nicht über den ganzen Bildschirm.
+ *  - Die Animation weckt die CPU nur so oft wie die eingestellte Bildrate, nicht bei jedem Display-Takt.
+ *  - Ohne Animation (Einfarbig, Geschwindigkeit 0) wird genau ein Bild gezeichnet und dann nichts mehr.
  */
-class EdgeGlowView(context: Context) : FrameLayout(context) {
+class EdgeGlowView(context: Context) : View(context) {
 
     private val density = resources.displayMetrics.density
     private var config = GlowConfig()
 
     private val path = Path()
     private var pathValid = false
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private var maxCornerPx = 0f
+
+    private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
     }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var shader: Shader? = null
     private val shaderMatrix = Matrix()
 
+    // Vorberechnete, weichgezeichnete Glow-Maske (viertel Auflösung)
+    private var glowMask: Bitmap? = null
+    private var maskKey = ""
+    private val maskScaleInv = 4 // Maske hat 1/4 der Auflösung
+    private val bands = ArrayList<Pair<Rect, RectF>>(4)
+
     private val startTime = SystemClock.uptimeMillis()
-    private var lastFrame = 0L
     private var running = false
     private var paused = false
+    private var systemPowerSave = false
 
-    private var drawErrorLogged = false
     private var frameAlpha = 1f
     private var cycleColor = Color.WHITE
-
-    private val glowLayer = Layer(context, true)
-    private val coreLayer = Layer(context, false)
+    private val hsvTmp = FloatArray(3)
 
     init {
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        addView(glowLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(coreLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-    }
-
-    private inner class Layer(ctx: Context, private val glow: Boolean) : View(ctx) {
-        init {
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            try {
-                drawLayer(canvas, glow)
-            } catch (e: Throwable) {
-                if (!drawErrorLogged) {
-                    drawErrorLogged = true
-                    CrashLog.write(context, "Zeichnen", e)
-                }
-            }
-        }
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     // ---------------------------------------------------------------- öffentliche API
@@ -79,14 +71,21 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
     fun applyConfig(cfg: GlowConfig) {
         config = cfg
         rebuildGeometry()
-        updateBlur()
         computeFrame(SystemClock.uptimeMillis())
-        invalidateLayers()
+        invalidate()
         updateAnimation()
     }
 
     fun setPaused(p: Boolean) {
         paused = p
+        updateAnimation()
+    }
+
+    /** System-Energiesparmodus an/aus – stoppt im Eco-Modus die Animation. */
+    fun setSystemPowerSave(on: Boolean) {
+        systemPowerSave = on
+        computeFrame(SystemClock.uptimeMillis())
+        invalidate()
         updateAnimation()
     }
 
@@ -96,7 +95,7 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
         super.onSizeChanged(w, h, oldw, oldh)
         rebuildGeometry()
         computeFrame(SystemClock.uptimeMillis())
-        invalidateLayers()
+        invalidate()
     }
 
     override fun onAttachedToWindow() {
@@ -108,10 +107,13 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
     override fun onDetachedFromWindow() {
         removeCallbacks(ticker)
         running = false
+        glowMask?.recycle()
+        glowMask = null
+        maskKey = ""
         super.onDetachedFromWindow()
     }
 
-    // ---------------------------------------------------------------- Geometrie & Shader
+    // ---------------------------------------------------------------- Geometrie
 
     private fun cornerRadiusPx(position: Int): Float {
         val bottom = position == RoundedCorner.POSITION_BOTTOM_LEFT || position == RoundedCorner.POSITION_BOTTOM_RIGHT
@@ -121,6 +123,12 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
         return if (r > 0) r.toFloat() else 32f * density
     }
 
+    private fun coreWidthPx(): Float =
+        if (config.calibrate) max(density, 1f) else max(config.thickness * density, 1f)
+
+    private fun glowStrokePx(): Float = config.thickness * density + config.glowSize * density * 1.4f
+    private fun glowBlurPx(): Float = config.glowSize * density * 0.6f
+
     private fun rebuildGeometry() {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -128,15 +136,15 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
             pathValid = false
             return
         }
-        val lineW = if (config.calibrate) max(1f * density, 1f) else max(config.thickness * density, 1f)
         val offset = config.edgeOffsetHalfDp * density / 2f
-        val inset = lineW / 2f + offset
+        val inset = coreWidthPx() / 2f + offset
         val radii = floatArrayOf(
             max(0f, cornerRadiusPx(RoundedCorner.POSITION_TOP_LEFT) - inset),
             max(0f, cornerRadiusPx(RoundedCorner.POSITION_TOP_RIGHT) - inset),
             max(0f, cornerRadiusPx(RoundedCorner.POSITION_BOTTOM_RIGHT) - inset),
             max(0f, cornerRadiusPx(RoundedCorner.POSITION_BOTTOM_LEFT) - inset),
         )
+        maxCornerPx = (radii.maxOrNull() ?: 0f) * (1f + config.smoothing / 100f) + inset
         SmoothCorners.build(path, inset, inset, w - inset, h - inset, radii, config.smoothing / 100f)
         pathValid = true
 
@@ -153,21 +161,84 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
             }
             GlowMode.SOLID, GlowMode.CYCLE -> null
         }
+        rebuildGlowMask()
     }
 
-    private fun updateBlur() {
-        val radius = if (config.calibrate) 0f else config.glowSize * density * 0.6f
-        glowLayer.setRenderEffect(
-            if (radius >= 1f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL) else null
-        )
+    /** Berechnet das weiche Leuchten einmalig als Alpha-Maske in viertel Auflösung. */
+    private fun rebuildGlowMask() {
+        val w = width
+        val h = height
+        val wantGlow = !config.calibrate && config.glowSize > 0 && config.glowStrength > 0
+        if (!wantGlow || w <= 0 || h <= 0) {
+            glowMask?.recycle()
+            glowMask = null
+            maskKey = ""
+            return
+        }
+        val key = "$w|$h|${config.thickness}|${config.glowSize}|${config.cornerHalfDp}|${config.cornerBottomHalfDp}|" +
+            "${config.smoothing}|${config.edgeOffsetHalfDp}"
+        if (key == maskKey && glowMask != null) return
+
+        val s = 1f / maskScaleInv
+        val bw = ceil(w * s).toInt().coerceAtLeast(1)
+        val bh = ceil(h * s).toInt().coerceAtLeast(1)
+        val bmp = try {
+            Bitmap.createBitmap(bw, bh, Bitmap.Config.ALPHA_8)
+        } catch (e: Throwable) {
+            null
+        } ?: return
+
+        val scaled = Path()
+        val m = Matrix().apply { setScale(s, s) }
+        path.transform(m, scaled)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            color = Color.WHITE
+            strokeWidth = max(glowStrokePx() * s, 1f)
+            val blur = glowBlurPx() * s
+            if (blur >= 0.5f) maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+        }
+        Canvas(bmp).drawPath(scaled, p)
+
+        glowMask?.recycle()
+        glowMask = bmp
+        maskKey = key
+        rebuildBands()
+    }
+
+    /** Nur der Randbereich wird pro Bild gezeichnet: oben, unten, links, rechts. */
+    private fun rebuildBands() {
+        bands.clear()
+        val w = width
+        val h = height
+        val q = maskScaleInv
+        // Reichweite des Leuchtens vom Rand nach innen
+        val reach = glowStrokePx() / 2f + glowBlurPx() * 2.2f + max(0f, config.edgeOffsetHalfDp * density / 2f)
+        fun snap(v: Float): Int = (ceil(v / q).toInt() * q)
+        val side = snap(reach).coerceAtMost(w / 2 / q * q)
+        val capH = snap(max(reach, maxCornerPx + reach * 0.5f)).coerceAtMost(h / 2 / q * q)
+        if (side <= 0 || capH <= 0) return
+        fun add(l: Int, t: Int, r: Int, b: Int) {
+            if (r <= l || b <= t) return
+            bands.add(Rect(l / q, t / q, r / q, b / q) to RectF(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat()))
+        }
+        val wq = w / q * q
+        val hq = h / q * q
+        add(0, 0, wq, capH)                     // oben inkl. Ecken
+        add(0, hq - capH, wq, hq)               // unten inkl. Ecken
+        add(0, capH, side, hq - capH)           // links
+        add(wq - side, capH, wq, hq - capH)     // rechts
     }
 
     // ---------------------------------------------------------------- Animation
 
     private fun rotationsPerSecond(): Float = config.speed / 100f * 0.8f
 
+    private fun animationAllowed(): Boolean = !(config.eco && systemPowerSave)
+
     private fun computeFrame(now: Long) {
-        val t = (now - startTime) / 1000f
+        val t = if (animationAllowed()) (now - startTime) / 1000f else 0f
         val rps = rotationsPerSecond()
         val angle = ((t * rps * 360f) % 360f)
 
@@ -179,10 +250,9 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
         if (config.mode == GlowMode.CYCLE) {
             val cols = config.colors
             cycleColor = if (cols.size <= 1) {
-                val hsv = FloatArray(3)
-                Color.colorToHSV(cols.firstOrNull() ?: Color.RED, hsv)
-                hsv[0] = (hsv[0] + angle) % 360f
-                Color.HSVToColor(hsv)
+                Color.colorToHSV(cols.firstOrNull() ?: Color.RED, hsvTmp)
+                hsvTmp[0] = (hsvTmp[0] + angle) % 360f
+                Color.HSVToColor(hsvTmp)
             } else {
                 val p = t * rps * cols.size
                 val idx = floor(p).toInt()
@@ -191,15 +261,20 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
             }
         }
 
-        frameAlpha = if (config.breathe) {
+        frameAlpha = if (config.breathe && animationAllowed()) {
             val period = 5f - 3.5f * (config.speed / 100f)
             val s = 0.5f + 0.5f * sin(2.0 * PI * t / period).toFloat()
             0.25f + 0.75f * s
         } else 1f
     }
 
+    private fun effectiveFps(): Int {
+        val f = max(config.fps, 1)
+        return if (config.eco) min(f, 30) else f
+    }
+
     private fun shouldRun(): Boolean =
-        isAttachedToWindow && !paused && config.enabled && config.isAnimated
+        isAttachedToWindow && !paused && config.enabled && config.isAnimated && animationAllowed()
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -207,14 +282,11 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
                 running = false
                 return
             }
-            val now = SystemClock.uptimeMillis()
-            val interval = 1000L / max(config.fps, 1)
-            if (now - lastFrame >= interval - 3) {
-                lastFrame = now
-                computeFrame(now)
-                invalidateLayers()
-            }
-            postOnAnimation(this)
+            computeFrame(SystemClock.uptimeMillis())
+            invalidate()
+            val interval = 1000L / effectiveFps()
+            // Nur so oft aufwachen, wie Bilder gebraucht werden (nicht bei jedem 120-Hz-Takt)
+            postOnAnimationDelayed(this, max(0L, interval - 6L))
         }
     }
 
@@ -230,54 +302,60 @@ class EdgeGlowView(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun invalidateLayers() {
-        glowLayer.invalidate()
-        coreLayer.invalidate()
-    }
-
     // ---------------------------------------------------------------- Zeichnen
 
-    private fun drawLayer(canvas: Canvas, glow: Boolean) {
+    override fun onDraw(canvas: Canvas) {
+        try {
+            drawBorder(canvas)
+        } catch (e: Throwable) {
+            if (!drawErrorLogged) {
+                drawErrorLogged = true
+                CrashLog.write(context, "Zeichnen", e)
+            }
+        }
+    }
+
+    private var drawErrorLogged = false
+
+    private fun currentSolidColor(): Int = when (config.mode) {
+        GlowMode.CYCLE -> cycleColor
+        else -> config.colors.firstOrNull() ?: Color.WHITE
+    }
+
+    private fun drawBorder(canvas: Canvas) {
         if (!pathValid || !config.enabled) return
+
         if (config.calibrate) {
-            if (glow) return
-            paint.shader = null
-            paint.color = Color.WHITE
-            paint.strokeWidth = max(1f * density, 1f)
-            canvas.drawPath(path, paint)
+            corePaint.shader = null
+            corePaint.color = Color.WHITE
+            corePaint.strokeWidth = coreWidthPx()
+            canvas.drawPath(path, corePaint)
             return
         }
-        val thicknessPx = config.thickness * density
-        var alpha = config.opacity / 100f * frameAlpha
 
-        if (glow) {
-            if (config.glowSize <= 0 || config.glowStrength <= 0) return
-            paint.strokeWidth = thicknessPx + config.glowSize * density * 1.4f
-            alpha *= config.glowStrength / 100f
-        } else {
-            if (config.thickness <= 0) return
-            paint.strokeWidth = thicknessPx
-        }
-
+        val baseAlpha = config.opacity / 100f * frameAlpha
         val s = shader
-        paint.shader = s
-        paint.color = when {
-            s != null -> Color.WHITE
-            config.mode == GlowMode.CYCLE -> cycleColor
-            else -> config.colors.firstOrNull() ?: Color.WHITE
+
+        // 1) Leuchten: vorberechnete Maske, nur im Randstreifen, eingefärbt per Shader/Farbe
+        val mask = glowMask
+        if (mask != null) {
+            glowPaint.shader = s
+            glowPaint.color = if (s != null) Color.WHITE else currentSolidColor()
+            glowPaint.alpha = ((baseAlpha * config.glowStrength / 100f).coerceIn(0f, 1f) * 255).toInt()
+            for ((src, dst) in bands) canvas.drawBitmap(mask, src, dst, glowPaint)
         }
-        paint.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
-        canvas.drawPath(path, paint)
+
+        // 2) Scharfe Linie
+        if (config.thickness > 0) {
+            corePaint.shader = s
+            corePaint.color = if (s != null) Color.WHITE else currentSolidColor()
+            corePaint.alpha = (baseAlpha.coerceIn(0f, 1f) * 255).toInt()
+            corePaint.strokeWidth = config.thickness * density
+            canvas.drawPath(path, corePaint)
+        }
     }
 
     companion object {
-        /** Vom System gemeldeter Eckenradius oben-links in dp (0 = unbekannt). */
-        fun detectedRadiusDp(view: View): Float {
-            val d = view.display ?: return 0f
-            val r = d.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
-            return r / view.resources.displayMetrics.density
-        }
-
         fun lerpColor(a: Int, b: Int, f: Float): Int {
             val inv = 1f - f
             return Color.argb(

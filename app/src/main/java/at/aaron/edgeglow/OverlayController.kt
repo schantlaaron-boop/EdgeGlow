@@ -18,6 +18,7 @@ class OverlayController(
 
     fun show(cfg: GlowConfig) {
         val v = view ?: attach() ?: return
+        v.setSystemPowerSave(currentPowerSave())
         v.applyConfig(cfg)
     }
 
@@ -33,6 +34,13 @@ class OverlayController(
     fun setPaused(p: Boolean) {
         view?.setPaused(p)
     }
+
+    fun setSystemPowerSave(on: Boolean) {
+        view?.setSystemPowerSave(on)
+    }
+
+    private fun currentPowerSave(): Boolean =
+        ctx.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
 
     fun reapply(cfg: GlowConfig) {
         val v = view ?: return

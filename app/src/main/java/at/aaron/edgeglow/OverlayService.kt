@@ -32,6 +32,10 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> controller?.setPaused(true)
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> controller?.setPaused(false)
+                android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                    val pm = getSystemService(android.os.PowerManager::class.java)
+                    controller?.setSystemPowerSave(pm?.isPowerSaveMode == true)
+                }
             }
         }
     }
@@ -55,6 +59,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)

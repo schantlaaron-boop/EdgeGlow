@@ -459,6 +459,13 @@ class MainActivity : Activity() {
         card.addView(switchRow("Pulsieren", "Rand atmet langsam ein und aus", cfg.breathe) { on ->
             update { copy(breathe = on) }
         })
+        card.addView(switchRow("Akku sparen", "Max. 30 fps • Animation stoppt im Energiesparmodus", cfg.eco) { on ->
+            update { copy(eco = on) }
+        })
+        card.addView(text(
+            "Am sparsamsten: Modus „Einfarbig“ oder Geschwindigkeit 0 – dann wird der Rand nur einmal gezeichnet und braucht praktisch keinen Akku.",
+            12f, textDim
+        ).apply { setPadding(0, dp(8), 0, 0) })
         return card
     }
 
