@@ -70,7 +70,10 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             controller = OverlayController(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, 0.8f)
             ring = CameraRing(this)
             rotation = RotationController(this)
-            adaptive = AdaptiveColors(this) { cols -> controller?.setDynamicColors(cols) }
+            adaptive = AdaptiveColors(this, { cols, pos ->
+                controller?.setDynamicColors(cols, pos)
+                publishColors(this, cols)
+            }, { f -> controller?.setAdaptiveBrightness(f) })
             prefs = GlowConfig.prefs(this).also { it.registerOnSharedPreferenceChangeListener(this) }
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
@@ -197,7 +200,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             val land = isLandscape()
             val showBorder = borderWanted(this, cfg) && !(cfg.hideLandscape && land)
             if (showBorder) controller?.show(cfg) else controller?.hide()
-            adaptive?.update(showBorder && cfg.mode == GlowMode.ADAPTIVE, cfg.adaptiveSource)
+            adaptive?.update(showBorder && cfg.mode == GlowMode.ADAPTIVE, cfg)
             if (cfg.mode != GlowMode.ADAPTIVE || cfg.adaptiveSource != "screen" || !showBorder) {
                 if (adaptive?.isCapturing == true) adaptive?.stopCapture()
             }
@@ -293,6 +296,15 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         fun setCaptureFlag(ctx: Context, on: Boolean) {
             if (runtime(ctx).getBoolean("capturing", false) != on) runtime(ctx).edit().putBoolean("capturing", on).commit()
         }
+
+        /** Aktuell erkannte Farben für die Anzeige in den Einstellungen. */
+        fun publishColors(ctx: Context, cols: List<Int>) {
+            val s = cols.take(16).joinToString(",") { String.format("#%06X", 0xFFFFFF and it) }
+            runtime(ctx).edit().putString("colors", s).apply()
+        }
+
+        fun currentColors(ctx: Context): List<Int> = (runtime(ctx).getString("colors", "") ?: "")
+            .split(",").mapNotNull { try { android.graphics.Color.parseColor(it) } catch (e: Exception) { null } }
 
         /** Läuft die Bildschirmfreigabe gerade (aus jedem Prozess lesbar)? */
         fun isCapturing(ctx: Context): Boolean = runtime(ctx).getBoolean("capturing", false)

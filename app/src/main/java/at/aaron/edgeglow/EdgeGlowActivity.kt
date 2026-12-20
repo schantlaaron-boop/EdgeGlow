@@ -432,8 +432,73 @@ class EdgeGlowActivity : Activity() {
 
     private val reqCapture = 77
 
+    private val liveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var liveRow: LinearLayout? = null
+    private val liveTick = object : Runnable {
+        override fun run() {
+            val row = liveRow ?: return
+            if (!row.isAttachedToWindow) return
+            fillSwatches(row, OverlayService.currentColors(this@EdgeGlowActivity))
+            liveHandler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun fillSwatches(row: LinearLayout, cols: List<Int>) {
+        row.removeAllViews()
+        if (cols.isEmpty()) {
+            row.addView(text("Noch keine Farben erkannt – Rand muss an sein", 12f, textDim))
+            return
+        }
+        val show = if (cols.size > 8) cols.filterIndexed { i, _ -> i % (cols.size / 8) == 0 } else cols
+        for (c in show) {
+            row.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(c)
+                    setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                }
+            }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) })
+        }
+    }
+
+    private fun choiceRow(card: LinearLayout, title: String, options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) {
+        card.addView(text(title, 15f, textMain).apply { setPadding(0, dp(14), 0, dp(6)) })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((id, name) in options) {
+            val sel = id == current
+            row.addView(text(name, 13f, if (sel) Color.BLACK else textMain, bold = sel).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (sel) accent else Color.parseColor("#1F1F2A"))
+                }
+                setOnClickListener { onPick(id) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+        }
+        card.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(row)
+        })
+    }
+
     private fun adaptiveSection(card: LinearLayout) {
-        card.addView(sectionTitle("Farbquelle"))
+        // --- Live-Anzeige
+        card.addView(sectionTitle("Gerade erkannt"))
+        val live = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(6))
+        }
+        card.addView(live)
+        liveRow = live
+        fillSwatches(live, OverlayService.currentColors(this))
+        liveHandler.removeCallbacks(liveTick)
+        liveHandler.postDelayed(liveTick, 1000)
+
+        // --- Quelle
+        card.addView(sectionTitle("Farbquelle").apply { setPadding(0, dp(14), 0, 0) })
         val chips = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(8), 0, dp(4))
@@ -455,23 +520,20 @@ class EdgeGlowActivity : Activity() {
         val usage = Perms.usageAccess(this)
         if (cfg.adaptiveSource == "app") {
             card.addView(text(
-                "Nimmt die Farben der App, die gerade offen ist (aus ihrem Icon). Auf dem Homescreen die Farben deines Hintergrundbilds. Keine Aufnahme, kaum Akku.",
+                "Farben der offenen App (aus ihrem Icon), auf dem Homescreen vom Hintergrundbild. Keine Aufnahme, kaum Akku.",
                 12f, textDim
             ).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
             if (!usage) {
-                card.addView(text("Braucht einmal den Nutzungsdatenzugriff (um die offene App zu erkennen). Bis dahin: Farben vom Hintergrundbild.", 12f, warn).apply {
+                card.addView(text("Braucht einmal den Nutzungsdatenzugriff. Bis dahin: Farben vom Hintergrundbild.", 12f, warn).apply {
                     setPadding(dp(4), 0, dp(4), dp(8))
                 })
                 card.addView(button("Nutzungsdatenzugriff erlauben", filled = true) {
                     startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                 })
-            } else {
-                card.addView(text("✓ Bereit", 13f, ok, bold = true).apply { setPadding(dp(4), 0, 0, 0) })
             }
         } else {
             card.addView(text(
-                "Liest ca. 2× pro Sekunde in winziger Auflösung mit, was auf dem Bildschirm ist, und übernimmt die passenden Farben. Es wird nichts gespeichert oder gesendet.\n\n" +
-                    "Android zeigt dabei ein Aufnahme-Symbol, und nach einem Neustart musst du die Freigabe neu bestätigen. Ohne Freigabe nutzt der Rand automatisch „Zur App“.",
+                "Liest in winziger Auflösung mit, was gerade auf dem Bildschirm ist. Nichts wird gespeichert oder gesendet. Android zeigt dabei ein Aufnahme-Symbol; nach einem Neustart Freigabe neu bestätigen (bis dahin: „Zur App“).",
                 12f, textDim
             ).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
             if (OverlayService.isCapturing(this)) {
@@ -488,7 +550,62 @@ class EdgeGlowActivity : Activity() {
                     }
                 })
             }
+            card.addView(switchRow("Ambilight-Modus", "Jede Stelle des Rands nimmt die Farbe direkt daneben (keine Drehung)", cfg.adaptiveAmbient) { on ->
+                update(rebuild = true) { copy(adaptiveAmbient = on) }
+            })
+            if (!cfg.adaptiveAmbient) {
+                choiceRow(card, "Messbereich", listOf(
+                    "full" to "Ganzer Bildschirm", "center" to "Mitte", "top" to "Oben", "bottom" to "Unten", "edges" to "Nahe am Rand"
+                ), cfg.adaptiveArea) { v -> update(rebuild = true) { copy(adaptiveArea = v) } }
+            }
+            card.addView(sliderRow("Aktualisierung", 1, 12, (cfg.adaptiveRateMs / 250).coerceIn(1, 12), {
+                val ms = it * 250
+                if (ms < 1000) "alle $ms ms" else String.format(java.util.Locale.GERMANY, "alle %.1f s", ms / 1000f)
+            }) { v -> update { copy(adaptiveRateMs = v * 250) } })
         }
+
+        // --- Aussehen der Farben
+        card.addView(sectionTitle("Farben").apply { setPadding(0, dp(16), 0, 0) })
+        choiceRow(card, "Stil", listOf(
+            "vivid" to "Kräftig", "natural" to "Natürlich", "pastel" to "Pastell", "neon" to "Neon", "contrast" to "Kontrast"
+        ), cfg.adaptiveStyle) { v -> update(rebuild = true) { copy(adaptiveStyle = v) } }
+        if (!(cfg.adaptiveSource == "screen" && cfg.adaptiveAmbient)) {
+            card.addView(sliderRow("Anzahl Farben", 1, 4, cfg.adaptiveCount, { if (it == 1) "1 Farbe" else "$it Farben" }) { v ->
+                update { copy(adaptiveCount = v) }
+            })
+        }
+        card.addView(sliderRow("Übergang", 1, 30, (cfg.adaptiveTransitionMs / 100).coerceIn(1, 30), {
+            String.format(java.util.Locale.GERMANY, "%.1f s", it / 10f)
+        }) { v -> update { copy(adaptiveTransitionMs = v * 100) } })
+        card.addView(sliderRow("Dunkle Bereiche ignorieren", 0, 40, cfg.adaptiveDarkCut, { "unter $it %" }) { v ->
+            update { copy(adaptiveDarkCut = v) }
+        })
+        choiceRow(card, "Bei grauem / farblosem Inhalt", listOf(
+            "silver" to "Silber", "white" to "Weiß", "accent" to "Lila", "keep" to "Letzte Farbe behalten"
+        ), cfg.adaptiveFallback) { v -> update(rebuild = true) { copy(adaptiveFallback = v) } }
+
+        // --- Extras
+        card.addView(sectionTitle("Extras").apply { setPadding(0, dp(16), 0, 0) })
+        card.addView(switchRow("🎵 Musik-Cover-Farben", "Läuft Musik, nimmt der Rand die Farben vom Album-Cover", cfg.adaptiveMusic) { on ->
+            update(rebuild = true) { copy(adaptiveMusic = on) }
+        })
+        if (cfg.adaptiveMusic && !AdaptiveColors.musicAccess(this)) {
+            card.addView(text("Braucht den Benachrichtigungszugriff (nur um zu sehen, welche Musik läuft). Ausgegraut? App-Info → ⋮ → „Eingeschränkte Einstellungen zulassen“.", 12f, warn).apply {
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            })
+            card.addView(button("Benachrichtigungszugriff erlauben", filled = true) {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            })
+        }
+        if (cfg.adaptiveSource == "screen") {
+            card.addView(switchRow("☀️ Auto-Helligkeit", "Dunkler Bildschirm → kräftiger Rand, heller → dezenter", cfg.adaptiveAutoBright) { on ->
+                update { copy(adaptiveAutoBright = on) }
+            })
+        }
+        card.addView(switchRow("⚡ Aufblitzen bei Farbwechsel", "Kurzer Puls, wenn neue Farben kommen", cfg.adaptivePulse) { on ->
+            update { copy(adaptivePulse = on) }
+        })
+
         if (cfg.engine != Engine.OVERLAY) {
             card.addView(text("Hinweis: „Passend“ funktioniert im Overlay-Modus.", 12f, warn).apply { setPadding(dp(4), dp(8), 0, 0) })
         }

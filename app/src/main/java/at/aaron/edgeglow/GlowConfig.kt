@@ -64,9 +64,32 @@ data class GlowConfig(
     val hideLandscape: Boolean = false,
     /** Modus "Passend": "app" (Farben der App/Hintergrund) oder "screen" (live vom Bildschirm). */
     val adaptiveSource: String = "app",
+    /** vivid | natural | pastel | neon */
+    val adaptiveStyle: String = "vivid",
+    val adaptiveCount: Int = 3,
+    val adaptiveTransitionMs: Int = 700,
+    val adaptiveRateMs: Int = 500,
+    /** full | center | top | bottom | edges */
+    val adaptiveArea: String = "full",
+    /** Ambilight: jede Randstelle nimmt die Farbe daneben (nur "screen"). */
+    val adaptiveAmbient: Boolean = false,
+    /** silver | white | accent | keep */
+    val adaptiveFallback: String = "silver",
+    /** Helligkeit in %, unter der Pixel ignoriert werden. */
+    val adaptiveDarkCut: Int = 12,
+    /** Läuft Musik → Farben vom Album-Cover. */
+    val adaptiveMusic: Boolean = false,
+    /** Live-Modus: Randhelligkeit an Bildschirm anpassen. */
+    val adaptiveAutoBright: Boolean = true,
+    /** Kurzes Aufblitzen bei Farbwechsel. */
+    val adaptivePulse: Boolean = false,
 ) {
     val isAnimated: Boolean
-        get() = !calibrate && (breathe || (speed > 0 && mode != GlowMode.SOLID))
+        get() = !calibrate && (breathe || (speed > 0 && mode != GlowMode.SOLID && !ambientActive))
+
+    /** Ambilight aktiv → Farben sind ortsfest, keine Drehung. */
+    val ambientActive: Boolean
+        get() = mode == GlowMode.ADAPTIVE && adaptiveSource == "screen" && adaptiveAmbient
 
     fun save(ctx: Context) {
         // commit() statt apply(): der Rand läuft in einem eigenen Prozess und liest direkt von der Platte
@@ -90,6 +113,17 @@ data class GlowConfig(
             .putBoolean(K_ECO, eco)
             .putBoolean(K_HIDE_LAND, hideLandscape)
             .putString(K_ADAPTIVE_SRC, adaptiveSource)
+            .putString("ad_style", adaptiveStyle)
+            .putInt("ad_count", adaptiveCount)
+            .putInt("ad_trans", adaptiveTransitionMs)
+            .putInt("ad_rate", adaptiveRateMs)
+            .putString("ad_area", adaptiveArea)
+            .putBoolean("ad_ambient", adaptiveAmbient)
+            .putString("ad_fallback", adaptiveFallback)
+            .putInt("ad_dark", adaptiveDarkCut)
+            .putBoolean("ad_music", adaptiveMusic)
+            .putBoolean("ad_autobright", adaptiveAutoBright)
+            .putBoolean("ad_pulse", adaptivePulse)
             .commit()
     }
 
@@ -147,6 +181,17 @@ data class GlowConfig(
                 eco = p.getBoolean(K_ECO, d.eco),
                 hideLandscape = p.getBoolean(K_HIDE_LAND, d.hideLandscape),
                 adaptiveSource = p.getString(K_ADAPTIVE_SRC, d.adaptiveSource) ?: d.adaptiveSource,
+                adaptiveStyle = p.getString("ad_style", d.adaptiveStyle) ?: d.adaptiveStyle,
+                adaptiveCount = p.getInt("ad_count", d.adaptiveCount),
+                adaptiveTransitionMs = p.getInt("ad_trans", d.adaptiveTransitionMs),
+                adaptiveRateMs = p.getInt("ad_rate", d.adaptiveRateMs),
+                adaptiveArea = p.getString("ad_area", d.adaptiveArea) ?: d.adaptiveArea,
+                adaptiveAmbient = p.getBoolean("ad_ambient", d.adaptiveAmbient),
+                adaptiveFallback = p.getString("ad_fallback", d.adaptiveFallback) ?: d.adaptiveFallback,
+                adaptiveDarkCut = p.getInt("ad_dark", d.adaptiveDarkCut),
+                adaptiveMusic = p.getBoolean("ad_music", d.adaptiveMusic),
+                adaptiveAutoBright = p.getBoolean("ad_autobright", d.adaptiveAutoBright),
+                adaptivePulse = p.getBoolean("ad_pulse", d.adaptivePulse),
             )
         }
 

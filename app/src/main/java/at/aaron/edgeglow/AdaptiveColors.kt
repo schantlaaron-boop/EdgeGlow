@@ -20,30 +20,89 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 
-/** Findet 2–3 kräftige, passende Farben in einem Bild (für den Rand). */
+/** Farben aus Bildern holen und im gewünschten Stil aufbereiten. */
 object Palette {
     private const val BINS = 18
 
-    /** pixels: ARGB. Gibt null zurück, wenn das Bild praktisch farblos ist. */
-    fun extract(pixels: IntArray, w: Int, h: Int, margin: Float = 0.08f): List<Int>? {
-        val mx = (w * margin).toInt()
-        val my = (h * margin).toInt()
+    val NEUTRAL = listOf(Color.parseColor("#FFFFFF"), Color.parseColor("#AFC0DA"), Color.parseColor("#E6E9F2"))
+    private val WHITE = listOf(Color.WHITE, Color.parseColor("#F2F2F7"), Color.parseColor("#DDE3EE"))
+    private val ACCENT = listOf(Color.parseColor("#B388FF"), Color.parseColor("#8E5CFF"), Color.parseColor("#D7C2FF"))
+
+    fun fallback(kind: String): List<Int>? = when (kind) {
+        "white" -> WHITE
+        "accent" -> ACCENT
+        "keep" -> null
+        else -> NEUTRAL
+    }
+
+    /** Farbe im gewählten Stil: vivid | natural | pastel | neon */
+    fun stylize(c: Int, style: String): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(c, hsv)
+        val gray = hsv[1] < 0.08f
+        when (style) {
+            "natural" -> hsv[2] = max(hsv[2], 0.6f)
+            "pastel" -> {
+                if (!gray) hsv[1] = hsv[1].coerceIn(0.22f, 0.45f)
+                hsv[2] = 1f
+            }
+            "neon" -> {
+                if (!gray) hsv[1] = 1f
+                hsv[2] = 1f
+            }
+            "contrast" -> {
+                hsv[0] = (hsv[0] + 180f) % 360f
+                if (!gray) hsv[1] = max(hsv[1], 0.6f)
+                hsv[2] = max(hsv[2], 0.92f)
+            }
+            else -> {
+                if (!gray) hsv[1] = max(hsv[1], 0.55f)
+                hsv[2] = max(hsv[2], 0.9f)
+            }
+        }
+        return Color.HSVToColor(hsv)
+    }
+
+    /** Bereich (0..1-Koordinaten) prüfen. */
+    private fun inArea(fx: Float, fy: Float, area: String): Boolean = when (area) {
+        "center" -> fx in 0.22f..0.78f && fy in 0.25f..0.75f
+        "top" -> fy in 0.06f..0.42f && fx in 0.06f..0.94f
+        "bottom" -> fy in 0.58f..0.94f && fx in 0.06f..0.94f
+        "edges" -> {
+            val e = min(min(fx, 1f - fx), min(fy, 1f - fy) * 2.2f)
+            e in 0.07f..0.22f
+        }
+        else -> fx in 0.08f..0.92f && fy in 0.08f..0.92f
+    }
+
+    /**
+     * Dominante Farben (nach Farbton gruppiert). Gibt null zurück, wenn der Bereich praktisch farblos ist.
+     */
+    fun extract(
+        pixels: IntArray, w: Int, h: Int,
+        count: Int = 3, style: String = "vivid", area: String = "full", darkCut: Int = 12,
+    ): List<Int>? {
         val weight = FloatArray(BINS)
         val accR = FloatArray(BINS)
         val accG = FloatArray(BINS)
         val accB = FloatArray(BINS)
         val hsv = FloatArray(3)
+        val cut = darkCut / 100f
         var counted = 0
-        for (y in my until h - my) {
-            for (x in mx until w - mx) {
+        for (y in 0 until h) {
+            val fy = (y + 0.5f) / h
+            for (x in 0 until w) {
+                if (!inArea((x + 0.5f) / w, fy, area)) continue
                 val c = pixels[y * w + x]
                 if (Color.alpha(c) < 128) continue
                 Color.colorToHSV(c, hsv)
-                if (hsv[2] < 0.12f) continue
+                if (hsv[2] < cut) continue
                 counted++
                 val wt = hsv[1] * hsv[1] * hsv[2] + 0.002f
                 val i = ((hsv[0] / 360f) * BINS).toInt().coerceIn(0, BINS - 1)
@@ -56,62 +115,154 @@ object Palette {
         val total = weight.sum()
         if (counted == 0 || total / counted < 0.02f) return null
 
+        val n = count.coerceIn(1, 4)
         val order = weight.indices.sortedByDescending { weight[it] }
         val chosen = ArrayList<Int>()
         for (i in order) {
-            if (weight[i] < weight[order[0]] * 0.12f) break
+            if (weight[i] < weight[order[0]] * 0.10f) break
             if (chosen.all { j -> min(abs(i - j), BINS - abs(i - j)) >= 2 }) chosen.add(i)
-            if (chosen.size == 3) break
+            if (chosen.size == n) break
         }
         val out = chosen.map { i ->
-            val c = Color.rgb(
-                (accR[i] / weight[i]).toInt().coerceIn(0, 255),
-                (accG[i] / weight[i]).toInt().coerceIn(0, 255),
-                (accB[i] / weight[i]).toInt().coerceIn(0, 255)
+            stylize(
+                Color.rgb(
+                    (accR[i] / weight[i]).toInt().coerceIn(0, 255),
+                    (accG[i] / weight[i]).toInt().coerceIn(0, 255),
+                    (accB[i] / weight[i]).toInt().coerceIn(0, 255)
+                ), style
             )
-            Color.colorToHSV(c, hsv)
-            hsv[1] = max(hsv[1], 0.55f)
-            hsv[2] = max(hsv[2], 0.9f)
-            Color.HSVToColor(hsv)
         }.toMutableList()
-        if (out.size == 1) {
+        // Zu wenig verschiedene Farbtöne → Nachbartöne ergänzen
+        if (n >= 2 && out.size == 1) {
             Color.colorToHSV(out[0], hsv)
             val base = hsv[0]
             hsv[0] = (base + 335f) % 360f
             val a = Color.HSVToColor(hsv)
             hsv[0] = (base + 25f) % 360f
             val b = Color.HSVToColor(hsv)
-            return listOf(a, out[0], b)
+            return listOf(a, out[0], b).take(n)
         }
         return out
     }
 
-    /** Neutrales Silber für farblose Bildschirme. */
-    val NEUTRAL = listOf(Color.parseColor("#FFFFFF"), Color.parseColor("#AFC0DA"), Color.parseColor("#E6E9F2"))
+    /** Ambilight: Farben rund um den Bildschirm (Winkel ab 3 Uhr im Uhrzeigersinn, 0..1). */
+    fun ambient(pixels: IntArray, w: Int, h: Int, segments: Int, style: String, darkCut: Int): Pair<IntArray, FloatArray>? {
+        val sr = FloatArray(segments)
+        val sg = FloatArray(segments)
+        val sb = FloatArray(segments)
+        val sn = FloatArray(segments)
+        val cx = w / 2f
+        val cy = h / 2f
+        val cut = darkCut / 100f
+        val hsv = FloatArray(3)
+        val minSide = min(w, h).toFloat()
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val edge = min(min(x, w - 1 - x), min(y, h - 1 - y)) / minSide
+                if (edge < 0.06f || edge > 0.24f) continue
+                val c = pixels[y * w + x]
+                Color.colorToHSV(c, hsv)
+                if (hsv[2] < cut) continue
+                var a = (atan2(y - cy, x - cx) / (2 * PI)).toFloat()
+                if (a < 0) a += 1f
+                val k = (a * segments).toInt().coerceIn(0, segments - 1)
+                val wt = 0.15f + hsv[1] * hsv[2]
+                sr[k] += Color.red(c) * wt; sg[k] += Color.green(c) * wt; sb[k] += Color.blue(c) * wt; sn[k] += wt
+            }
+        }
+        if (sn.all { it == 0f }) return null
+        val cols = IntArray(segments)
+        // leere Segmente mit Nachbarn füllen
+        val filled = BooleanArray(segments) { sn[it] > 0f }
+        for (k in 0 until segments) {
+            if (filled[k]) cols[k] = stylize(Color.rgb((sr[k] / sn[k]).toInt(), (sg[k] / sn[k]).toInt(), (sb[k] / sn[k]).toInt()), style)
+        }
+        for (k in 0 until segments) {
+            if (!filled[k]) {
+                var d = 1
+                while (d < segments) {
+                    val a = (k - d + segments) % segments
+                    val b = (k + d) % segments
+                    if (filled[a]) { cols[k] = cols[a]; break }
+                    if (filled[b]) { cols[k] = cols[b]; break }
+                    d++
+                }
+            }
+        }
+        val pos = FloatArray(segments) { (it + 0.5f) / segments }
+        return cols to pos
+    }
 }
 
 /**
  * Liefert dem Rand passende Farben:
  *  - "app": Farben der App im Vordergrund (Icon) bzw. vom Hintergrundbild auf dem Homescreen
- *  - "screen": live vom Bildschirm (Bildschirmfreigabe, sehr kleine Auflösung, ~2× pro Sekunde)
+ *  - "screen": live vom Bildschirm (Bildschirmfreigabe, sehr kleine Auflösung)
  */
-class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>) -> Unit) {
+class AdaptiveColors(
+    private val ctx: Context,
+    private val onColors: (colors: List<Int>, positions: FloatArray?) -> Unit,
+    private val onBrightness: (Float) -> Unit = {},
+) {
+    // Musik-Cover
+    private var musicActive = false
+    private var musicKey = ""
+    private val musicPoll = object : Runnable {
+        override fun run() {
+            if (!active || paused || !cfg.adaptiveMusic) return
+            try {
+                checkMusic()
+            } catch (e: Throwable) {
+            }
+            main.postDelayed(this, 2000)
+        }
+    }
+
+    private fun checkMusic() {
+        if (!musicAccess(ctx)) { endMusic(); return }
+        val msm = ctx.getSystemService(android.media.session.MediaSessionManager::class.java) ?: return
+        val sessions = msm.getActiveSessions(android.content.ComponentName(ctx, MediaListener::class.java))
+        val playing = sessions.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
+        val meta = playing?.metadata
+        val art = meta?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART)
+            ?: meta?.getBitmap(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        if (art == null) { endMusic(); return }
+        val key = (meta?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: "") + "|" + art.width + "x" + art.height + "|" + cacheKey
+        musicActive = true
+        if (key == musicKey) return
+        musicKey = key
+        val small = Bitmap.createScaledBitmap(art, 48, 48, true)
+        val px = IntArray(48 * 48)
+        small.getPixels(px, 0, 48, 0, 0, 48, 48)
+        if (small !== art) small.recycle()
+        send(Palette.extract(px, 48, 48, cfg.adaptiveCount, cfg.adaptiveStyle, "full", cfg.adaptiveDarkCut), force = true)
+    }
+
+    private fun endMusic() {
+        if (!musicActive) return
+        musicActive = false
+        musicKey = ""
+        currentPkg = null // App-/Bildschirmfarben wieder übernehmen
+        lastSent = null
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val usm = ctx.getSystemService(UsageStatsManager::class.java)
-    private var source = "app"
+    private var cfg = GlowConfig()
     private var active = false
     private var paused = false
     private var currentPkg: String? = null
     private var lastQuery = 0L
-    private val iconCache = HashMap<String, List<Int>>()
+    private val iconCache = HashMap<String, List<Int>?>()
+    private var cacheKey = ""
     private var lastSent: List<Int>? = null
+    private var lastPos: FloatArray? = null
     private val homePkg: String? by lazy {
         ctx.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             ?.activityInfo?.packageName
     }
 
-    // Bildschirmaufnahme
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
@@ -119,10 +270,11 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
     private var lastFrame = 0L
 
     val isCapturing: Boolean get() = projection != null
+    private val source: String get() = cfg.adaptiveSource
 
     private val poll = object : Runnable {
         override fun run() {
-            if (!active || paused || source != "app") return
+            if (!active || paused || isCapturing) return
             try {
                 checkApp()
             } catch (e: Throwable) {
@@ -132,52 +284,54 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
         }
     }
 
-    private fun send(cols: List<Int>?) {
-        val c = cols ?: Palette.NEUTRAL
-        if (c == lastSent) return
+    private fun send(cols: List<Int>?, positions: FloatArray? = null, force: Boolean = false) {
+        if (musicActive && !force) return
+        val c = cols ?: Palette.fallback(cfg.adaptiveFallback) ?: return
+        if (c == lastSent && positions.contentEquals(lastPos)) return
         lastSent = c
-        main.post { onColors(c) }
+        lastPos = positions
+        main.post { onColors(c, positions) }
     }
 
-    /** source: "app" | "screen"; on = Rand im Modus "Passend". */
-    fun update(on: Boolean, src: String) {
+    /** on = Rand im Modus "Passend". */
+    fun update(on: Boolean, c: GlowConfig) {
         val wasActive = active
-        val oldSource = source
+        val styleKey = "${c.adaptiveStyle}|${c.adaptiveCount}|${c.adaptiveFallback}"
+        if (styleKey != cacheKey) {
+            cacheKey = styleKey
+            iconCache.clear()
+            lastSent = null
+            currentPkg = null // neu berechnen
+        }
+        cfg = c
         active = on
-        source = src
         main.removeCallbacks(poll)
+        main.removeCallbacks(musicPoll)
+        if (on && c.adaptiveMusic) main.post(musicPoll) else endMusic()
+        if (!c.adaptiveAutoBright || c.adaptiveSource != "screen") main.post { onBrightness(1f) }
         if (!on) {
             stopCapture()
             return
         }
-        if (src == "app") {
-            stopCapture()
-            if (!wasActive || oldSource != "app") {
-                currentPkg = null
-                lastQuery = System.currentTimeMillis() - 60_000
-            }
-            if (!Perms.usageAccess(ctx)) {
-                sendWallpaper()
-            } else {
-                main.post(poll)
-            }
-        } else {
-            if (projection == null) {
-                // Ohne Freigabe: vorerst wie "App"
-                if (Perms.usageAccess(ctx)) main.post(poll) else sendWallpaper()
-            }
+        if (source == "app" && isCapturing) stopCapture()
+        if (!isCapturing) {
+            if (!wasActive) lastQuery = System.currentTimeMillis() - 60_000
+            if (Perms.usageAccess(ctx)) main.post(poll) else sendWallpaper()
         }
     }
 
     fun setPaused(p: Boolean) {
         paused = p
         main.removeCallbacks(poll)
-        if (!p && active && source == "app") main.post(poll)
+        main.removeCallbacks(musicPoll)
+        if (!p && active && !isCapturing) main.post(poll)
+        if (!p && active && cfg.adaptiveMusic) main.post(musicPoll)
     }
 
     fun stopAll() {
         active = false
         main.removeCallbacks(poll)
+        main.removeCallbacks(musicPoll)
         stopCapture()
     }
 
@@ -193,13 +347,18 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
             events.getNextEvent(e)
             if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED) pkg = e.packageName
         }
-        if (pkg == null || pkg == currentPkg) return
+        if (pkg == null) pkg = currentPkg
+        if (pkg == null) {
+            sendWallpaper(); return
+        }
+        if (pkg == currentPkg && lastSent != null) return
         currentPkg = pkg
         if (pkg == homePkg || pkg == "com.android.systemui") {
             sendWallpaper()
             return
         }
-        send(iconCache.getOrPut(pkg) { iconColors(pkg) ?: Palette.NEUTRAL })
+        val cols = if (iconCache.containsKey(pkg)) iconCache[pkg] else iconColors(pkg).also { iconCache[pkg] = it }
+        send(cols)
     }
 
     private fun iconColors(pkg: String): List<Int>? = try {
@@ -212,7 +371,7 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
         val px = IntArray(size * size)
         bmp.getPixels(px, 0, size, 0, 0, size, size)
         bmp.recycle()
-        Palette.extract(px, size, size, margin = 0.1f)
+        Palette.extract(px, size, size, cfg.adaptiveCount, cfg.adaptiveStyle, "full", cfg.adaptiveDarkCut)
     } catch (e: Exception) {
         null
     }
@@ -222,29 +381,20 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
             val wc = WallpaperManager.getInstance(ctx).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
             if (wc != null) {
                 val raw = listOfNotNull(wc.primaryColor, wc.secondaryColor, wc.tertiaryColor).map { it.toArgb() }
-                val hsv = FloatArray(3)
-                val boosted = raw.map {
-                    Color.colorToHSV(it, hsv)
-                    if (hsv[1] > 0.12f) {
-                        hsv[1] = max(hsv[1], 0.5f); hsv[2] = max(hsv[2], 0.9f)
-                    } else hsv[2] = max(hsv[2], 0.85f)
-                    Color.HSVToColor(hsv)
-                }
-                if (boosted.size >= 2) {
-                    send(boosted); return
-                } else if (boosted.size == 1) {
-                    val px = IntArray(1) { raw[0] }
-                    send(Palette.extract(px, 1, 1, 0f) ?: boosted + boosted); return
+                if (raw.isNotEmpty()) {
+                    val styled = raw.map { Palette.stylize(it, cfg.adaptiveStyle) }
+                    val n = cfg.adaptiveCount.coerceIn(1, 4)
+                    send(List(n) { styled[it % styled.size] }.distinct().ifEmpty { styled })
+                    return
                 }
             }
         } catch (e: Exception) {
         }
-        send(Palette.NEUTRAL)
+        send(null)
     }
 
     // ------------------------------------------------------------ Live vom Bildschirm
 
-    /** Startet die Bildschirmaufnahme mit dem Ergebnis des Freigabe-Dialogs. */
     fun startCapture(resultCode: Int, data: Intent) {
         stopCapture()
         try {
@@ -259,7 +409,8 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
                     main.post {
                         CrashLog.note(ctx, "Bildschirmfreigabe beendet")
                         releaseCapture()
-                        update(active, source)
+                        OverlayService.setCaptureFlag(ctx, false)
+                        update(active, cfg)
                     }
                 }
             }, h)
@@ -273,7 +424,7 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
                 val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
                     val now = SystemClock.uptimeMillis()
-                    if (paused || !active || source != "screen" || now - lastFrame < 500) return@setOnImageAvailableListener
+                    if (paused || !active || source != "screen" || now - lastFrame < cfg.adaptiveRateMs) return@setOnImageAvailableListener
                     lastFrame = now
                     val plane = img.planes[0]
                     val buf = plane.buffer
@@ -283,14 +434,29 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
                     for (y in 0 until hh) {
                         for (x in 0 until w) {
                             val o = y * rs + x * ps
-                            val rr = buf.get(o).toInt() and 0xFF
-                            val gg = buf.get(o + 1).toInt() and 0xFF
-                            val bb = buf.get(o + 2).toInt() and 0xFF
-                            px[y * w + x] = Color.rgb(rr, gg, bb)
+                            px[y * w + x] = Color.rgb(buf.get(o).toInt() and 0xFF, buf.get(o + 1).toInt() and 0xFF, buf.get(o + 2).toInt() and 0xFF)
                         }
                     }
-                    // Ränder großzügig ignorieren (dort liegt der Rand selbst)
-                    send(Palette.extract(px, w, hh, margin = 0.12f))
+                    if (cfg.adaptiveAutoBright) {
+                        var sum = 0f
+                        var n = 0
+                        var i = 0
+                        while (i < px.size) {
+                            val c = px[i]
+                            sum += (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+                            n++; i += 3
+                        }
+                        val lum = if (n > 0) sum / n else 0.5f
+                        // dunkel → 1.0, hell → 0.5
+                        val f = (1f - (lum - 0.2f) / 0.6f * 0.5f).coerceIn(0.5f, 1f)
+                        main.post { onBrightness(f) }
+                    }
+                    if (cfg.adaptiveAmbient) {
+                        val amb = Palette.ambient(px, w, hh, 16, cfg.adaptiveStyle, cfg.adaptiveDarkCut)
+                        if (amb != null) send(amb.first.toList(), amb.second) else send(null)
+                    } else {
+                        send(Palette.extract(px, w, hh, cfg.adaptiveCount, cfg.adaptiveStyle, cfg.adaptiveArea, cfg.adaptiveDarkCut))
+                    }
                 } finally {
                     img.close()
                 }
@@ -315,13 +481,18 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
     }
 
     fun stopCapture() {
-        val mp = projection
+        val mp = projection ?: return
         releaseCapture()
-        try { mp?.stop() } catch (e: Exception) {}
+        try { mp.stop() } catch (e: Exception) {}
     }
 
     companion object {
-        /** Öffnet den System-Dialog zur Bildschirmfreigabe. */
+        /** Darf die App laufende Musik sehen (Benachrichtigungszugriff)? */
+        fun musicAccess(ctx: Context): Boolean {
+            val flat = android.provider.Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false
+            return flat.contains(ctx.packageName + "/")
+        }
+
         fun requestCapture(activity: Activity, requestCode: Int) {
             val mpm = activity.getSystemService(MediaProjectionManager::class.java)
             @Suppress("DEPRECATION")
@@ -329,3 +500,6 @@ class AdaptiveColors(private val ctx: Context, private val onColors: (List<Int>)
         }
     }
 }
+
+/** Nur nötig, damit die App sehen darf, welche Musik gerade läuft (für Cover-Farben). */
+class MediaListener : android.service.notification.NotificationListenerService()

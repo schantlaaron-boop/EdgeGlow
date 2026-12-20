@@ -19,7 +19,7 @@ class OverlayController(
     fun show(cfg: GlowConfig) {
         val fresh = view == null
         val v = view ?: attach() ?: return
-        if (fresh) dynColors?.let { v.setDynamicColors(it) }
+        if (fresh) dynColors?.let { v.setDynamicColors(it, dynPos) }
         v.setSystemPowerSave(currentPowerSave())
         v.applyConfig(cfg)
     }
@@ -34,10 +34,16 @@ class OverlayController(
     }
 
     private var dynColors: List<Int>? = null
+    private var dynPos: FloatArray? = null
 
-    fun setDynamicColors(cols: List<Int>) {
+    fun setDynamicColors(cols: List<Int>, positions: FloatArray?) {
         dynColors = cols
-        view?.setDynamicColors(cols)
+        dynPos = positions
+        view?.setDynamicColors(cols, positions)
+    }
+
+    fun setAdaptiveBrightness(f: Float) {
+        view?.setAdaptiveBrightness(f)
     }
 
     fun setPaused(p: Boolean) {

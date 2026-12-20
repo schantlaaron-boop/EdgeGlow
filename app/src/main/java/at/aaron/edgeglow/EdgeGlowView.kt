@@ -65,25 +65,49 @@ class EdgeGlowView(context: Context) : View(context) {
     private var dynStart = 0L
     private var transitioning = false
     private var dynShown: IntArray? = null
+    private var dynPos: FloatArray? = null
 
     private fun norm(cols: List<Int>): IntArray = IntArray(4) { cols[it % cols.size] }
 
     private fun currentDyn(now: Long = SystemClock.uptimeMillis()): IntArray {
         if (!transitioning) return dynTo
-        var t = ((now - dynStart) / 700f).coerceIn(0f, 1f)
+        var t = ((now - dynStart) / config.adaptiveTransitionMs.coerceAtLeast(50).toFloat()).coerceIn(0f, 1f)
         t = t * t * (3 - 2 * t)
         if (t >= 1f) transitioning = false
         return IntArray(4) { lerpColor(dynFrom[it], dynTo[it], t) }
     }
 
-    private fun dynShader(cols: IntArray): Shader =
-        SweepGradient(width / 2f, height / 2f, cols + cols[0], null)
+    private fun dynShader(cols: IntArray): Shader {
+        val pos = dynPos
+        if (pos == null || pos.size != cols.size) {
+            return SweepGradient(width / 2f, height / 2f, cols + cols[0], null)
+        }
+        // Ambilight: Farben an festen Winkeln, sauber über 0°/360° verbunden
+        val first = pos.first()
+        val last = pos.last()
+        val span = (1f - last) + first
+        val f = if (span > 0f) (1f - last) / span else 0.5f
+        val wrap = lerpColor(cols.last(), cols.first(), f)
+        return SweepGradient(width / 2f, height / 2f, intArrayOf(wrap) + cols + intArrayOf(wrap), floatArrayOf(0f) + pos + floatArrayOf(1f))
+    }
 
-    /** Neue passende Farben – blendet weich über. */
-    fun setDynamicColors(cols: List<Int>) {
+    /** Neue passende Farben – blendet weich über. positions = Ambilight-Winkel (0..1) oder null. */
+    fun setDynamicColors(cols: List<Int>, positions: FloatArray? = null) {
         if (cols.isEmpty()) return
-        val target = norm(cols)
-        if (target.contentEquals(dynTo)) return
+        val target = if (positions != null && positions.size == cols.size) cols.toIntArray() else norm(cols)
+        val posChanged = (positions == null) != (dynPos == null) || (positions != null && dynPos != null && positions.size != dynPos!!.size)
+        dynPos = if (positions != null && positions.size == cols.size) positions else null
+        if (target.contentEquals(dynTo) && !posChanged) return
+        if (posChanged || target.size != dynTo.size) {
+            // Wechsel zwischen normal/Ambilight: direkt umschalten
+            dynFrom = target
+            dynTo = target
+            dynShown = null
+            transitioning = false
+            computeFrame(SystemClock.uptimeMillis())
+            invalidate()
+            return
+        }
         dynFrom = currentDyn()
         dynTo = target
         dynStart = SystemClock.uptimeMillis()
@@ -92,6 +116,24 @@ class EdgeGlowView(context: Context) : View(context) {
     }
 
     private var frameAlpha = 1f
+    private var autoBright = 1f
+    private var autoBrightTarget = 1f
+
+    /** Helligkeit vom Bildschirm (Live-Modus): weich angleichen. */
+    fun setAdaptiveBrightness(f: Float) {
+        autoBrightTarget = f.coerceIn(0.3f, 1f)
+        if (!running) {
+            autoBright = autoBrightTarget
+            invalidate()
+        }
+    }
+
+    /** 0..1 Puls beim Farbwechsel. */
+    private fun pulseAmount(): Float {
+        if (!config.adaptivePulse || !transitioning || config.mode != GlowMode.ADAPTIVE) return 0f
+        val t = ((SystemClock.uptimeMillis() - dynStart) / config.adaptiveTransitionMs.coerceAtLeast(50).toFloat()).coerceIn(0f, 1f)
+        return sin(PI * t).toFloat()
+    }
     private var cycleColor = Color.WHITE
     private val hsvTmp = FloatArray(3)
 
@@ -275,7 +317,7 @@ class EdgeGlowView(context: Context) : View(context) {
     private fun computeFrame(now: Long) {
         val t = if (animationAllowed()) (now - startTime) / 1000f else 0f
         val rps = rotationsPerSecond()
-        val angle = ((t * rps * 360f) % 360f)
+        val angle = if (config.ambientActive) 0f else ((t * rps * 360f) % 360f)
 
         if (config.mode == GlowMode.ADAPTIVE && width > 0) {
             val cols = currentDyn(now)
@@ -377,7 +419,9 @@ class EdgeGlowView(context: Context) : View(context) {
             return
         }
 
-        val baseAlpha = config.opacity / 100f * frameAlpha
+        autoBright += (autoBrightTarget - autoBright) * 0.15f
+        val pulse = pulseAmount()
+        val baseAlpha = config.opacity / 100f * frameAlpha * autoBright
         val s = shader
 
         // 1) Leuchten: vorberechnete Maske, nur im Randstreifen, eingefärbt per Shader/Farbe
@@ -385,7 +429,7 @@ class EdgeGlowView(context: Context) : View(context) {
         if (mask != null) {
             glowPaint.shader = s
             glowPaint.color = if (s != null) Color.WHITE else currentSolidColor()
-            glowPaint.alpha = ((baseAlpha * config.glowStrength / 100f).coerceIn(0f, 1f) * 255).toInt()
+            glowPaint.alpha = ((baseAlpha * config.glowStrength / 100f * (1f + 0.8f * pulse)).coerceIn(0f, 1f) * 255).toInt()
             for ((src, dst) in bands) canvas.drawBitmap(mask, src, dst, glowPaint)
         }
 
@@ -394,7 +438,7 @@ class EdgeGlowView(context: Context) : View(context) {
             corePaint.shader = s
             corePaint.color = if (s != null) Color.WHITE else currentSolidColor()
             corePaint.alpha = (baseAlpha.coerceIn(0f, 1f) * 255).toInt()
-            corePaint.strokeWidth = config.thickness * density
+            corePaint.strokeWidth = config.thickness * density * (1f + 0.7f * pulse)
             canvas.drawPath(path, corePaint)
         }
     }
