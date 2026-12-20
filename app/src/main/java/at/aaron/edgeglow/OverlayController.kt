@@ -17,7 +17,9 @@ class OverlayController(
     val isShowing: Boolean get() = view != null
 
     fun show(cfg: GlowConfig) {
+        val fresh = view == null
         val v = view ?: attach() ?: return
+        if (fresh) dynColors?.let { v.setDynamicColors(it) }
         v.setSystemPowerSave(currentPowerSave())
         v.applyConfig(cfg)
     }
@@ -29,6 +31,13 @@ class OverlayController(
         } catch (e: Exception) {
         }
         view = null
+    }
+
+    private var dynColors: List<Int>? = null
+
+    fun setDynamicColors(cols: List<Int>) {
+        dynColors = cols
+        view?.setDynamicColors(cols)
     }
 
     fun setPaused(p: Boolean) {

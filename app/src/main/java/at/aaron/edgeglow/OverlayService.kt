@@ -26,6 +26,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     private var controller: OverlayController? = null
     private var ring: CameraRing? = null
     private var rotation: RotationController? = null
+    private var adaptive: AdaptiveColors? = null
     private var lastBatteryLevel = -1
     private var chargeAlarmFired = false
     private var lowAlarmFired = false
@@ -39,10 +40,10 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    controller?.setPaused(true); ring?.setPaused(true); rotation?.setPaused(true)
+                    controller?.setPaused(true); ring?.setPaused(true); rotation?.setPaused(true); adaptive?.setPaused(true)
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                    controller?.setPaused(false); ring?.setPaused(false); rotation?.setPaused(false)
+                    controller?.setPaused(false); ring?.setPaused(false); rotation?.setPaused(false); adaptive?.setPaused(false)
                 }
                 Intent.ACTION_BATTERY_CHANGED -> onBattery(intent)
                 android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
@@ -69,6 +70,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             controller = OverlayController(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, 0.8f)
             ring = CameraRing(this)
             rotation = RotationController(this)
+            adaptive = AdaptiveColors(this) { cols -> controller?.setDynamicColors(cols) }
             prefs = GlowConfig.prefs(this).also { it.registerOnSharedPreferenceChangeListener(this) }
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
@@ -89,12 +91,28 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         GlowTileService.requestUpdate(this)
     }
 
+    private fun fgsType(capture: Boolean): Int =
+        if (capture) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        else ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val startCapture = intent?.action == ACTION_START_CAPTURE
         // Jeder startForegroundService-Aufruf verlangt erneut startForeground()
         try {
-            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            startForeground(NOTIF_ID, buildNotification(), fgsType(startCapture || adaptive?.isCapturing == true))
         } catch (e: Throwable) {
             CrashLog.write(this, "Vordergrunddienst erneuern", e)
+        }
+        if (startCapture) {
+            val code = intent!!.getIntExtra(EXTRA_CODE, 0)
+            val data: Intent? = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(EXTRA_DATA)
+            }
+            if (data != null) adaptive?.startCapture(code, data)
+            setCaptureFlag(this, adaptive?.isCapturing == true)
         }
         refresh()
         return START_STICKY
@@ -177,7 +195,13 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
             val cfg = GlowConfig.load(this)
             val mods = ModuleConfig.load(this)
             val land = isLandscape()
-            if (borderWanted(this, cfg) && !(cfg.hideLandscape && land)) controller?.show(cfg) else controller?.hide()
+            val showBorder = borderWanted(this, cfg) && !(cfg.hideLandscape && land)
+            if (showBorder) controller?.show(cfg) else controller?.hide()
+            adaptive?.update(showBorder && cfg.mode == GlowMode.ADAPTIVE, cfg.adaptiveSource)
+            if (cfg.mode != GlowMode.ADAPTIVE || cfg.adaptiveSource != "screen" || !showBorder) {
+                if (adaptive?.isCapturing == true) adaptive?.stopCapture()
+            }
+            setCaptureFlag(this, adaptive?.isCapturing == true)
             ring?.update(mods, land)
             rotation?.update(mods)
             if (!wanted(this)) stopSelf()
@@ -213,6 +237,9 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         ring = null
         rotation?.stop()
         rotation = null
+        adaptive?.stopAll()
+        adaptive = null
+        setCaptureFlag(this, false)
         running = false
         GlowTileService.requestUpdate(this)
         super.onDestroy()
@@ -255,6 +282,29 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     companion object {
         private const val CHANNEL = "edgeglow_running"
         private const val ALARM_CHANNEL = "battery_alarms"
+        const val ACTION_START_CAPTURE = "at.aaron.edgeglow.START_CAPTURE"
+        const val EXTRA_CODE = "code"
+        const val EXTRA_DATA = "data"
+
+        @Suppress("DEPRECATION")
+        private fun runtime(ctx: Context) =
+            ctx.applicationContext.getSharedPreferences("runtime", Context.MODE_MULTI_PROCESS)
+
+        fun setCaptureFlag(ctx: Context, on: Boolean) {
+            if (runtime(ctx).getBoolean("capturing", false) != on) runtime(ctx).edit().putBoolean("capturing", on).commit()
+        }
+
+        /** Läuft die Bildschirmfreigabe gerade (aus jedem Prozess lesbar)? */
+        fun isCapturing(ctx: Context): Boolean = runtime(ctx).getBoolean("capturing", false)
+
+        /** Ergebnis des Freigabe-Dialogs an den Dienst übergeben. */
+        fun startCapture(ctx: Context, resultCode: Int, data: Intent) {
+            val i = Intent(ctx, OverlayService::class.java)
+                .setAction(ACTION_START_CAPTURE)
+                .putExtra(EXTRA_CODE, resultCode)
+                .putExtra(EXTRA_DATA, data)
+            ctx.startForegroundService(i)
+        }
         private const val NOTIF_ID = 42
 
         @Volatile

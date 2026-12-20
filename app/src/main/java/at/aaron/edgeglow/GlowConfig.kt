@@ -20,7 +20,8 @@ enum class GlowMode(val label: String) {
     SOLID("Einfarbig"),
     GRADIENT("Verlauf"),
     RAINBOW("RGB"),
-    CYCLE("Farbwechsel");
+    CYCLE("Farbwechsel"),
+    ADAPTIVE("Passend");
 
     companion object {
         fun from(name: String?): GlowMode = entries.firstOrNull { it.name == name } ?: GRADIENT
@@ -61,6 +62,8 @@ data class GlowConfig(
     val eco: Boolean = true,
     /** Im Querformat (Videos, Spiele) ausblenden. */
     val hideLandscape: Boolean = false,
+    /** Modus "Passend": "app" (Farben der App/Hintergrund) oder "screen" (live vom Bildschirm). */
+    val adaptiveSource: String = "app",
 ) {
     val isAnimated: Boolean
         get() = !calibrate && (breathe || (speed > 0 && mode != GlowMode.SOLID))
@@ -86,6 +89,7 @@ data class GlowConfig(
             .putString(K_ENGINE, engine.name)
             .putBoolean(K_ECO, eco)
             .putBoolean(K_HIDE_LAND, hideLandscape)
+            .putString(K_ADAPTIVE_SRC, adaptiveSource)
             .commit()
     }
 
@@ -109,6 +113,7 @@ data class GlowConfig(
         const val K_ENGINE = "engine"
         const val K_ECO = "eco"
         const val K_HIDE_LAND = "hide_landscape"
+        const val K_ADAPTIVE_SRC = "adaptive_source"
 
         val DEFAULT_COLORS = listOf(
             0xFFFF4FD8.toInt(), 0xFF8E5CFF.toInt(), 0xFF3FA9FF.toInt(), 0xFFFF9F43.toInt()
@@ -141,6 +146,7 @@ data class GlowConfig(
                 engine = Engine.from(p.getString(K_ENGINE, null)),
                 eco = p.getBoolean(K_ECO, d.eco),
                 hideLandscape = p.getBoolean(K_HIDE_LAND, d.hideLandscape),
+                adaptiveSource = p.getString(K_ADAPTIVE_SRC, d.adaptiveSource) ?: d.adaptiveSource,
             )
         }
 

@@ -302,26 +302,31 @@ class EdgeGlowActivity : Activity() {
         val card = card()
         card.addView(sectionTitle("Effekt"))
 
-        val modes = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, dp(4))
-        }
-        for (m in GlowMode.entries) {
-            val sel = m == cfg.mode
-            val b = text(m.label, 13f, if (sel) Color.BLACK else textMain, bold = sel).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(4), dp(10), dp(4), dp(10))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(if (sel) accent else Color.parseColor("#1F1F2A"))
-                }
-                setOnClickListener { update(rebuild = true) { copy(mode = m) } }
+        for (rowModes in GlowMode.entries.chunked(3)) {
+            val modes = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(6), 0, 0)
             }
-            modes.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(3); marginEnd = dp(3)
-            })
+            for (m in rowModes) {
+                val sel = m == cfg.mode
+                val b = text(if (m == GlowMode.ADAPTIVE) "✨ " + m.label else m.label, 13f, if (sel) Color.BLACK else textMain, bold = sel).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(10), dp(4), dp(10))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(if (sel) accent else Color.parseColor("#1F1F2A"))
+                    }
+                    setOnClickListener { update(rebuild = true) { copy(mode = m) } }
+                }
+                modes.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(3); marginEnd = dp(3)
+                })
+            }
+            repeat(3 - rowModes.size) {
+                modes.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(3); marginEnd = dp(3) })
+            }
+            card.addView(modes)
         }
-        card.addView(modes)
 
         card.addView(text(
             when (cfg.mode) {
@@ -329,8 +334,14 @@ class EdgeGlowActivity : Activity() {
                 GlowMode.GRADIENT -> "Deine Farben fließen um den Rand – wie bei Siri."
                 GlowMode.RAINBOW -> "Volles RGB-Spektrum, das sich dreht. Farben unten werden ignoriert."
                 GlowMode.CYCLE -> "Der ganze Rand wechselt nacheinander durch deine Farben (eine Farbe = Regenbogen-Wechsel)."
+                GlowMode.ADAPTIVE -> "Der Rand nimmt automatisch die Farben von dem, was du gerade siehst – mit weichem Übergang."
             }, 12f, textDim
         ).apply { setPadding(dp(4), dp(6), dp(4), dp(10)) })
+
+        if (cfg.mode == GlowMode.ADAPTIVE) {
+            adaptiveSection(card)
+            return card
+        }
 
         card.addView(sectionTitle("Farben"))
         val swatches = LinearLayout(this).apply {
@@ -417,6 +428,83 @@ class EdgeGlowActivity : Activity() {
             (layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(12)
         })
         return card
+    }
+
+    private val reqCapture = 77
+
+    private fun adaptiveSection(card: LinearLayout) {
+        card.addView(sectionTitle("Farbquelle"))
+        val chips = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        for ((id, name) in listOf("app" to "Zur App", "screen" to "Live vom Bildschirm")) {
+            val sel = cfg.adaptiveSource == id
+            chips.addView(text(name, 13f, if (sel) Color.BLACK else textMain, bold = sel).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (sel) accent else Color.parseColor("#1F1F2A"))
+                }
+                setOnClickListener { update(rebuild = true) { copy(adaptiveSource = id) } }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(3); marginEnd = dp(3) })
+        }
+        card.addView(chips)
+
+        val usage = Perms.usageAccess(this)
+        if (cfg.adaptiveSource == "app") {
+            card.addView(text(
+                "Nimmt die Farben der App, die gerade offen ist (aus ihrem Icon). Auf dem Homescreen die Farben deines Hintergrundbilds. Keine Aufnahme, kaum Akku.",
+                12f, textDim
+            ).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
+            if (!usage) {
+                card.addView(text("Braucht einmal den Nutzungsdatenzugriff (um die offene App zu erkennen). Bis dahin: Farben vom Hintergrundbild.", 12f, warn).apply {
+                    setPadding(dp(4), 0, dp(4), dp(8))
+                })
+                card.addView(button("Nutzungsdatenzugriff erlauben", filled = true) {
+                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                })
+            } else {
+                card.addView(text("✓ Bereit", 13f, ok, bold = true).apply { setPadding(dp(4), 0, 0, 0) })
+            }
+        } else {
+            card.addView(text(
+                "Liest ca. 2× pro Sekunde in winziger Auflösung mit, was auf dem Bildschirm ist, und übernimmt die passenden Farben. Es wird nichts gespeichert oder gesendet.\n\n" +
+                    "Android zeigt dabei ein Aufnahme-Symbol, und nach einem Neustart musst du die Freigabe neu bestätigen. Ohne Freigabe nutzt der Rand automatisch „Zur App“.",
+                12f, textDim
+            ).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
+            if (OverlayService.isCapturing(this)) {
+                card.addView(text("● Bildschirmfreigabe läuft", 13f, ok, bold = true).apply { setPadding(dp(4), 0, 0, dp(4)) })
+                card.addView(button("Freigabe beenden", filled = false) {
+                    update(rebuild = true) { copy(adaptiveSource = "app") }
+                })
+            } else {
+                card.addView(button("Bildschirmfreigabe starten", filled = true) {
+                    if (cfg.engine != Engine.OVERLAY) {
+                        android.widget.Toast.makeText(this, "Geht nur im Overlay-Modus", android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        AdaptiveColors.requestCapture(this, reqCapture)
+                    }
+                })
+            }
+        }
+        if (cfg.engine != Engine.OVERLAY) {
+            card.addView(text("Hinweis: „Passend“ funktioniert im Overlay-Modus.", 12f, warn).apply { setPadding(dp(4), dp(8), 0, 0) })
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqCapture) {
+            if (resultCode == RESULT_OK && data != null) {
+                OverlayService.startCapture(this, resultCode, data)
+                scroll.postDelayed({ buildUi() }, 800)
+            } else {
+                android.widget.Toast.makeText(this, "Freigabe abgelehnt – Rand nutzt „Zur App“", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun shapeCard(): View {

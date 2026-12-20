@@ -59,6 +59,38 @@ class EdgeGlowView(context: Context) : View(context) {
     private var paused = false
     private var systemPowerSave = false
 
+    // Modus "Passend": dynamische Farben mit weichem Übergang
+    private var dynFrom = norm(Palette.NEUTRAL)
+    private var dynTo = norm(Palette.NEUTRAL)
+    private var dynStart = 0L
+    private var transitioning = false
+    private var dynShown: IntArray? = null
+
+    private fun norm(cols: List<Int>): IntArray = IntArray(4) { cols[it % cols.size] }
+
+    private fun currentDyn(now: Long = SystemClock.uptimeMillis()): IntArray {
+        if (!transitioning) return dynTo
+        var t = ((now - dynStart) / 700f).coerceIn(0f, 1f)
+        t = t * t * (3 - 2 * t)
+        if (t >= 1f) transitioning = false
+        return IntArray(4) { lerpColor(dynFrom[it], dynTo[it], t) }
+    }
+
+    private fun dynShader(cols: IntArray): Shader =
+        SweepGradient(width / 2f, height / 2f, cols + cols[0], null)
+
+    /** Neue passende Farben – blendet weich über. */
+    fun setDynamicColors(cols: List<Int>) {
+        if (cols.isEmpty()) return
+        val target = norm(cols)
+        if (target.contentEquals(dynTo)) return
+        dynFrom = currentDyn()
+        dynTo = target
+        dynStart = SystemClock.uptimeMillis()
+        transitioning = true
+        updateAnimation()
+    }
+
     private var frameAlpha = 1f
     private var cycleColor = Color.WHITE
     private val hsvTmp = FloatArray(3)
@@ -160,6 +192,7 @@ class EdgeGlowView(context: Context) : View(context) {
                 val hues = IntArray(7) { i -> Color.HSVToColor(floatArrayOf(i * 60f, 1f, 1f)) }
                 SweepGradient(cx, cy, hues, null)
             }
+            GlowMode.ADAPTIVE -> dynShader(currentDyn()).also { dynShown = currentDyn() }
             GlowMode.SOLID, GlowMode.CYCLE -> null
         }
         rebuildGlowMask()
@@ -244,6 +277,14 @@ class EdgeGlowView(context: Context) : View(context) {
         val rps = rotationsPerSecond()
         val angle = ((t * rps * 360f) % 360f)
 
+        if (config.mode == GlowMode.ADAPTIVE && width > 0) {
+            val cols = currentDyn(now)
+            if (dynShown == null || !cols.contentEquals(dynShown)) {
+                shader = dynShader(cols)
+                dynShown = cols
+            }
+        }
+
         shader?.let {
             shaderMatrix.setRotate(angle, width / 2f, height / 2f)
             it.setLocalMatrix(shaderMatrix)
@@ -276,7 +317,8 @@ class EdgeGlowView(context: Context) : View(context) {
     }
 
     private fun shouldRun(): Boolean =
-        isAttachedToWindow && !paused && config.enabled && config.isAnimated && animationAllowed()
+        isAttachedToWindow && !paused && config.enabled &&
+            ((config.isAnimated && animationAllowed()) || (transitioning && config.mode == GlowMode.ADAPTIVE))
 
     private val ticker = object : Runnable {
         override fun run() {
