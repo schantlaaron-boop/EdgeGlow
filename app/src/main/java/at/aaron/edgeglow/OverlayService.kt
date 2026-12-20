@@ -217,6 +217,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         controller?.reapply(GlowConfig.load(this))
+        adaptive?.onConfigChanged()
         ring?.reattach(isLandscape())
         refresh()
     }

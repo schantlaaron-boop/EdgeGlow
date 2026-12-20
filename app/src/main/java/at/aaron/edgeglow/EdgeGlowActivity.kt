@@ -602,6 +602,9 @@ class EdgeGlowActivity : Activity() {
                 update { copy(adaptiveAutoBright = on) }
             })
         }
+        card.addView(switchRow("🧘 Anti-Flackern", "Wechselt nur bei deutlicher, kurz stabiler Änderung", cfg.adaptiveSteady) { on ->
+            update { copy(adaptiveSteady = on) }
+        })
         card.addView(switchRow("⚡ Aufblitzen bei Farbwechsel", "Kurzer Puls, wenn neue Farben kommen", cfg.adaptivePulse) { on ->
             update { copy(adaptivePulse = on) }
         })

@@ -83,6 +83,8 @@ data class GlowConfig(
     val adaptiveAutoBright: Boolean = true,
     /** Kurzes Aufblitzen bei Farbwechsel. */
     val adaptivePulse: Boolean = false,
+    /** Anti-Flackern: nur bei deutlicher, stabiler Änderung wechseln. */
+    val adaptiveSteady: Boolean = true,
 ) {
     val isAnimated: Boolean
         get() = !calibrate && (breathe || (speed > 0 && mode != GlowMode.SOLID && !ambientActive))
@@ -124,6 +126,7 @@ data class GlowConfig(
             .putBoolean("ad_music", adaptiveMusic)
             .putBoolean("ad_autobright", adaptiveAutoBright)
             .putBoolean("ad_pulse", adaptivePulse)
+            .putBoolean("ad_steady", adaptiveSteady)
             .commit()
     }
 
@@ -192,6 +195,7 @@ data class GlowConfig(
                 adaptiveMusic = p.getBoolean("ad_music", d.adaptiveMusic),
                 adaptiveAutoBright = p.getBoolean("ad_autobright", d.adaptiveAutoBright),
                 adaptivePulse = p.getBoolean("ad_pulse", d.adaptivePulse),
+                adaptiveSteady = p.getBoolean("ad_steady", d.adaptiveSteady),
             )
         }
 
