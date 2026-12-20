@@ -46,6 +46,15 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                     controller?.setPaused(false); ring?.setPaused(false); rotation?.setPaused(false); adaptive?.setPaused(false)
                 }
                 Intent.ACTION_BATTERY_CHANGED -> onBattery(intent)
+                ACTION_A11Y_COLORS -> {
+                    val bright = intent.getFloatExtra("bright", 1f)
+                    if (intent.getBooleanExtra("hb", false)) {
+                        adaptive?.onExternalHeartbeat(bright)
+                    } else {
+                        val cols = intent.getIntArrayExtra("cols")?.toList()
+                        adaptive?.onExternal(cols, intent.getFloatArrayExtra("pos"), bright)
+                    }
+                }
                 android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
                     val pm = getSystemService(android.os.PowerManager::class.java)
                     controller?.setSystemPowerSave(pm?.isPowerSaveMode == true)
@@ -81,6 +90,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(ACTION_A11Y_COLORS)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -287,6 +297,7 @@ class OverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeList
         private const val CHANNEL = "edgeglow_running"
         private const val ALARM_CHANNEL = "battery_alarms"
         const val ACTION_START_CAPTURE = "at.aaron.edgeglow.START_CAPTURE"
+        const val ACTION_A11Y_COLORS = "at.aaron.edgeglow.A11Y_COLORS"
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
 

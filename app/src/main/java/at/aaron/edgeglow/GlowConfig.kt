@@ -91,7 +91,7 @@ data class GlowConfig(
 
     /** Ambilight aktiv → Farben sind ortsfest, keine Drehung. */
     val ambientActive: Boolean
-        get() = mode == GlowMode.ADAPTIVE && adaptiveSource == "screen" && adaptiveAmbient
+        get() = mode == GlowMode.ADAPTIVE && adaptiveSource != "app" && adaptiveAmbient
 
     fun save(ctx: Context) {
         // commit() statt apply(): der Rand läuft in einem eigenen Prozess und liest direkt von der Platte

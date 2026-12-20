@@ -503,7 +503,7 @@ class EdgeGlowActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(8), 0, dp(4))
         }
-        for ((id, name) in listOf("app" to "Zur App", "screen" to "Live vom Bildschirm")) {
+        for ((id, name) in listOf("app" to "Zur App", "a11y" to "Live (Bedienungshilfe)", "screen" to "Live (Freigabe)")) {
             val sel = cfg.adaptiveSource == id
             chips.addView(text(name, 13f, if (sel) Color.BLACK else textMain, bold = sel).apply {
                 gravity = Gravity.CENTER
@@ -531,6 +531,26 @@ class EdgeGlowActivity : Activity() {
                     startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                 })
             }
+        } else if (cfg.adaptiveSource == "a11y") {
+            card.addView(text(
+                "Die Bedienungshilfe macht selbst kleine Screenshots und liest daraus die Farben – ohne Bildschirmfreigabe, ohne Aufnahme-Symbol, ohne neues Bestätigen nach dem Neustart. Nichts wird gespeichert oder gesendet. Der Rand selbst bleibt im Overlay-Modus.",
+                12f, textDim
+            ).apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
+            if (GlowService.isRunning) {
+                card.addView(text("● Bedienungshilfe aktiv – liefert Farben", 13f, ok, bold = true).apply { setPadding(dp(4), 0, 0, dp(4)) })
+            } else {
+                card.addView(text("Bedienungshilfe ist aus – bis dahin: Farben „Zur App“.", 12f, warn).apply { setPadding(dp(4), 0, dp(4), dp(6)) })
+                card.addView(button("Bedienungshilfe einschalten", filled = true) {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                })
+                card.addView(text(
+                    "Dort: Heruntergeladene Apps → „Scharfers Hub – Bildschirmrand“ → an. Ausgegraut? App-Info → ⋮ → „Eingeschränkte Einstellungen zulassen“. Falls ColorOS sie wieder abschaltet, steht's im Protokoll.",
+                    12f, textDim
+                ).apply { setPadding(dp(4), dp(8), dp(4), 0) })
+                card.addView(button("App-Info öffnen", filled = false) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+                })
+            }
         } else {
             card.addView(text(
                 "Liest in winziger Auflösung mit, was gerade auf dem Bildschirm ist. Nichts wird gespeichert oder gesendet. Android zeigt dabei ein Aufnahme-Symbol; nach einem Neustart Freigabe neu bestätigen (bis dahin: „Zur App“).",
@@ -550,6 +570,8 @@ class EdgeGlowActivity : Activity() {
                     }
                 })
             }
+        }
+        if (cfg.adaptiveSource != "app") {
             card.addView(switchRow("Ambilight-Modus", "Jede Stelle des Rands nimmt die Farbe direkt daneben (keine Drehung)", cfg.adaptiveAmbient) { on ->
                 update(rebuild = true) { copy(adaptiveAmbient = on) }
             })
@@ -569,7 +591,7 @@ class EdgeGlowActivity : Activity() {
         choiceRow(card, "Stil", listOf(
             "vivid" to "Kräftig", "natural" to "Natürlich", "pastel" to "Pastell", "neon" to "Neon", "contrast" to "Kontrast"
         ), cfg.adaptiveStyle) { v -> update(rebuild = true) { copy(adaptiveStyle = v) } }
-        if (!(cfg.adaptiveSource == "screen" && cfg.adaptiveAmbient)) {
+        if (!(cfg.adaptiveSource != "app" && cfg.adaptiveAmbient)) {
             card.addView(sliderRow("Anzahl Farben", 1, 4, cfg.adaptiveCount, { if (it == 1) "1 Farbe" else "$it Farben" }) { v ->
                 update { copy(adaptiveCount = v) }
             })
@@ -597,7 +619,7 @@ class EdgeGlowActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             })
         }
-        if (cfg.adaptiveSource == "screen") {
+        if (cfg.adaptiveSource != "app") {
             card.addView(switchRow("☀️ Auto-Helligkeit", "Dunkler Bildschirm → kräftiger Rand, heller → dezenter", cfg.adaptiveAutoBright) { on ->
                 update { copy(adaptiveAutoBright = on) }
             })

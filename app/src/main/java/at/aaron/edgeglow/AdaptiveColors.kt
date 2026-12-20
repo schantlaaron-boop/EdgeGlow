@@ -270,6 +270,28 @@ class AdaptiveColors(
     private var lastFrame = 0L
 
     val isCapturing: Boolean get() = projection != null
+
+    /** Bildanalyse (auch von der Bedienungshilfe genutzt). */
+    private val analyzer = FrameAnalyzer({ cfg }, { cols, pos -> send(cols, pos) }, { f -> main.post { onBrightness(f) } })
+
+    // Farben, die die Bedienungshilfe per Screenshot liefert
+    private var lastExternal = 0L
+    private val externalFresh: Boolean get() = SystemClock.uptimeMillis() - lastExternal < 3000
+
+    /** Lebenszeichen der Bedienungshilfe (auch ohne neue Farben). */
+    fun onExternalHeartbeat(bright: Float) {
+        if (!active || cfg.adaptiveSource != "a11y") return
+        lastExternal = SystemClock.uptimeMillis()
+        if (cfg.adaptiveAutoBright) main.post { onBrightness(bright) }
+    }
+
+    /** Von der Bedienungshilfe (anderer Prozess) gelieferte Farben. */
+    fun onExternal(cols: List<Int>?, pos: FloatArray?, bright: Float) {
+        if (!active || cfg.adaptiveSource != "a11y") return
+        lastExternal = SystemClock.uptimeMillis()
+        if (cfg.adaptiveAutoBright) main.post { onBrightness(bright) }
+        send(cols, pos, external = true)
+    }
     private val source: String get() = cfg.adaptiveSource
 
     private val poll = object : Runnable {
@@ -289,8 +311,9 @@ class AdaptiveColors(
         if (active && !isCapturing && (currentPkg == homePkg || currentPkg == "com.android.systemui")) sendWallpaper()
     }
 
-    private fun send(cols: List<Int>?, positions: FloatArray? = null, force: Boolean = false) {
+    private fun send(cols: List<Int>?, positions: FloatArray? = null, force: Boolean = false, external: Boolean = false) {
         if (musicActive && !force) return
+        if (!external && !force && cfg.adaptiveSource == "a11y" && externalFresh) return
         val c = cols ?: Palette.fallback(cfg.adaptiveFallback) ?: return
         if (c == lastSent && positions.contentEquals(lastPos)) return
         lastSent = c
@@ -307,19 +330,19 @@ class AdaptiveColors(
             iconCache.clear()
             lastSent = null
             currentPkg = null // neu berechnen
-            accepted = null; pending = null; ambientSmooth = null
+            analyzer.reset()
         }
         cfg = c
         active = on
         main.removeCallbacks(poll)
         main.removeCallbacks(musicPoll)
         if (on && c.adaptiveMusic) main.post(musicPoll) else endMusic()
-        if (!c.adaptiveAutoBright || c.adaptiveSource != "screen") main.post { onBrightness(1f) }
+        if (!c.adaptiveAutoBright || c.adaptiveSource == "app") main.post { onBrightness(1f) }
         if (!on) {
             stopCapture()
             return
         }
-        if (source == "app" && isCapturing) stopCapture()
+        if (source != "screen" && isCapturing) stopCapture()
         if (!isCapturing) {
             if (!wasActive) lastQuery = System.currentTimeMillis() - 60_000
             if (Perms.usageAccess(ctx)) main.post(poll) else sendWallpaper()
@@ -439,106 +462,13 @@ class AdaptiveColors(
                         px[y * iw + x] = Color.rgb(buf.get(o).toInt() and 0xFF, buf.get(o + 1).toInt() and 0xFF, buf.get(o + 2).toInt() and 0xFF)
                     }
                 }
-                processFrame(px, iw, ih)
+                analyzer.process(px, iw, ih)
             } catch (e: Throwable) {
             } finally {
                 img.close()
             }
         }, handler)
         return rd
-    }
-
-    /** Schwarze Balken (z. B. Video im Letterbox) abschneiden. */
-    private fun autoCrop(px: IntArray, w: Int, h: Int): Triple<IntArray, Int, Int> {
-        fun lum(c: Int) = (Color.red(c) * 3 + Color.green(c) * 6 + Color.blue(c)) / 10
-        val rowOn = BooleanArray(h) { y -> var s = 0; for (x in 0 until w) s += lum(px[y * w + x]); s / w > 10 }
-        val colOn = BooleanArray(w) { x -> var s = 0; for (y in 0 until h) s += lum(px[y * w + x]); s / h > 10 }
-        val top = rowOn.indexOfFirst { it }
-        val bottom = rowOn.indexOfLast { it }
-        val left = colOn.indexOfFirst { it }
-        val right = colOn.indexOfLast { it }
-        if (top < 0 || left < 0) return Triple(px, w, h)
-        val cw = right - left + 1
-        val ch = bottom - top + 1
-        // nur zuschneiden, wenn sinnvoll groß und wirklich Balken da sind
-        if (cw < 8 || ch < 8 || cw * ch < w * h / 6 || (cw == w && ch == h)) return Triple(px, w, h)
-        val out = IntArray(cw * ch)
-        for (y in 0 until ch) System.arraycopy(px, (top + y) * w + left, out, y * cw, cw)
-        return Triple(out, cw, ch)
-    }
-
-    // ---- Stabilisierung (Anti-Flackern)
-    private var accepted: List<Int>? = null
-    private var pending: List<Int>? = null
-    private var pendingCount = 0
-    private var ambientSmooth: IntArray? = null
-
-    private fun dist(a: List<Int>, b: List<Int>): Float {
-        if (a.isEmpty() || b.isEmpty()) return 999f
-        fun one(x: List<Int>, y: List<Int>): Float = x.map { c ->
-            y.minOf { d ->
-                val dr = (Color.red(c) - Color.red(d)).toFloat()
-                val dg = (Color.green(c) - Color.green(d)).toFloat()
-                val db = (Color.blue(c) - Color.blue(d)).toFloat()
-                kotlin.math.sqrt(dr * dr + dg * dg + db * db)
-            }
-        }.average().toFloat()
-        return max(one(a, b), one(b, a))
-    }
-
-    private fun offerPalette(p: List<Int>?) {
-        if (!cfg.adaptiveSteady) { send(p); return }
-        val cand = p ?: emptyList()
-        val acc = accepted
-        if (acc != null && (cand.isEmpty() == acc.isEmpty()) && (cand.isEmpty() || dist(cand, acc) < 30f)) return
-        val pen = pending
-        if (pen != null && (cand.isEmpty() == pen.isEmpty()) && (cand.isEmpty() || dist(cand, pen) < 30f)) pendingCount++
-        else { pending = cand; pendingCount = 1 }
-        if (pendingCount >= 2) {
-            accepted = cand
-            pending = null
-            send(p)
-        }
-    }
-
-    private fun offerAmbient(cols: IntArray, pos: FloatArray) {
-        val prev = ambientSmooth
-        val out = if (cfg.adaptiveSteady && prev != null && prev.size == cols.size) {
-            IntArray(cols.size) { EdgeGlowView.lerpColor(prev[it], cols[it], 0.45f) }
-        } else cols
-        if (cfg.adaptiveSteady && prev != null && prev.size == out.size) {
-            var maxD = 0
-            for (i in out.indices) {
-                val d = abs(Color.red(out[i]) - Color.red(prev[i])) + abs(Color.green(out[i]) - Color.green(prev[i])) + abs(Color.blue(out[i]) - Color.blue(prev[i]))
-                if (d > maxD) maxD = d
-            }
-            if (maxD < 24) return
-        }
-        ambientSmooth = out
-        send(out.toList(), pos)
-    }
-
-    private fun processFrame(raw: IntArray, rw: Int, rh: Int) {
-        val (px, w, h) = autoCrop(raw, rw, rh)
-        if (cfg.adaptiveAutoBright) {
-            var sum = 0f
-            var n = 0
-            var i = 0
-            while (i < px.size) {
-                val c = px[i]
-                sum += (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
-                n++; i += 3
-            }
-            val lum = if (n > 0) sum / n else 0.5f
-            val f = (1f - (lum - 0.2f) / 0.6f * 0.5f).coerceIn(0.5f, 1f)
-            main.post { onBrightness(f) }
-        }
-        if (cfg.adaptiveAmbient) {
-            val amb = Palette.ambient(px, w, h, 16, cfg.adaptiveStyle, cfg.adaptiveDarkCut)
-            if (amb != null) offerAmbient(amb.first, amb.second) else offerPalette(null)
-        } else {
-            offerPalette(Palette.extract(px, w, h, cfg.adaptiveCount, cfg.adaptiveStyle, cfg.adaptiveArea, cfg.adaptiveDarkCut))
-        }
     }
 
     /** Bei Drehung: Aufnahme an neue Ausrichtung anpassen. */
@@ -554,7 +484,7 @@ class AdaptiveColors(
             reader?.close()
             reader = nr
             capW = w; capH = hh
-            ambientSmooth = null
+            analyzer.reset()
         } catch (e: Throwable) {
             CrashLog.write(ctx, "Aufnahme drehen", e)
         }
@@ -584,7 +514,7 @@ class AdaptiveColors(
             capW = w; capH = hh
             val rd = newReader(w, hh, h)
             reader = rd
-            accepted = null; pending = null; ambientSmooth = null
+            analyzer.reset()
             display = mp.createVirtualDisplay(
                 "ScharfersHub-Farben", w, hh, 40,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, rd.surface, null, h
@@ -627,3 +557,113 @@ class AdaptiveColors(
 
 /** Nur nötig, damit die App sehen darf, welche Musik gerade läuft (für Cover-Farben). */
 class MediaListener : android.service.notification.NotificationListenerService()
+
+/**
+ * Wertet ein kleines Bildschirmbild aus: Letterbox abschneiden, Farben/Ambilight bestimmen,
+ * Anti-Flackern, Helligkeit. Ergebnis geht an [sink] (null = farblos → Ersatzfarbe).
+ */
+class FrameAnalyzer(
+    private val cfgProvider: () -> GlowConfig,
+    private val sink: (List<Int>?, FloatArray?) -> Unit,
+    private val onBright: (Float) -> Unit,
+) {
+    private val cfg: GlowConfig get() = cfgProvider()
+
+    fun reset() {
+        accepted = null; pending = null; pendingCount = 0; ambientSmooth = null
+    }
+
+    /** Schwarze Balken (z. B. Video im Letterbox) abschneiden. */
+    private fun autoCrop(px: IntArray, w: Int, h: Int): Triple<IntArray, Int, Int> {
+        fun lum(c: Int) = (Color.red(c) * 3 + Color.green(c) * 6 + Color.blue(c)) / 10
+        val rowOn = BooleanArray(h) { y -> var s = 0; for (x in 0 until w) s += lum(px[y * w + x]); s / w > 10 }
+        val colOn = BooleanArray(w) { x -> var s = 0; for (y in 0 until h) s += lum(px[y * w + x]); s / h > 10 }
+        val top = rowOn.indexOfFirst { it }
+        val bottom = rowOn.indexOfLast { it }
+        val left = colOn.indexOfFirst { it }
+        val right = colOn.indexOfLast { it }
+        if (top < 0 || left < 0) return Triple(px, w, h)
+        val cw = right - left + 1
+        val ch = bottom - top + 1
+        // nur zuschneiden, wenn sinnvoll groß und wirklich Balken da sind
+        if (cw < 8 || ch < 8 || cw * ch < w * h / 6 || (cw == w && ch == h)) return Triple(px, w, h)
+        val out = IntArray(cw * ch)
+        for (y in 0 until ch) System.arraycopy(px, (top + y) * w + left, out, y * cw, cw)
+        return Triple(out, cw, ch)
+    }
+
+    // ---- Stabilisierung (Anti-Flackern)
+    private var accepted: List<Int>? = null
+    private var pending: List<Int>? = null
+    private var pendingCount = 0
+    private var ambientSmooth: IntArray? = null
+
+    private fun dist(a: List<Int>, b: List<Int>): Float {
+        if (a.isEmpty() || b.isEmpty()) return 999f
+        fun one(x: List<Int>, y: List<Int>): Float = x.map { c ->
+            y.minOf { d ->
+                val dr = (Color.red(c) - Color.red(d)).toFloat()
+                val dg = (Color.green(c) - Color.green(d)).toFloat()
+                val db = (Color.blue(c) - Color.blue(d)).toFloat()
+                kotlin.math.sqrt(dr * dr + dg * dg + db * db)
+            }
+        }.average().toFloat()
+        return max(one(a, b), one(b, a))
+    }
+
+    private fun offerPalette(p: List<Int>?) {
+        if (!cfg.adaptiveSteady) { sink(p, null); return }
+        val cand = p ?: emptyList()
+        val acc = accepted
+        if (acc != null && (cand.isEmpty() == acc.isEmpty()) && (cand.isEmpty() || dist(cand, acc) < 30f)) return
+        val pen = pending
+        if (pen != null && (cand.isEmpty() == pen.isEmpty()) && (cand.isEmpty() || dist(cand, pen) < 30f)) pendingCount++
+        else { pending = cand; pendingCount = 1 }
+        if (pendingCount >= 2) {
+            accepted = cand
+            pending = null
+            sink(p, null)
+        }
+    }
+
+    private fun offerAmbient(cols: IntArray, pos: FloatArray) {
+        val prev = ambientSmooth
+        val out = if (cfg.adaptiveSteady && prev != null && prev.size == cols.size) {
+            IntArray(cols.size) { EdgeGlowView.lerpColor(prev[it], cols[it], 0.45f) }
+        } else cols
+        if (cfg.adaptiveSteady && prev != null && prev.size == out.size) {
+            var maxD = 0
+            for (i in out.indices) {
+                val d = abs(Color.red(out[i]) - Color.red(prev[i])) + abs(Color.green(out[i]) - Color.green(prev[i])) + abs(Color.blue(out[i]) - Color.blue(prev[i]))
+                if (d > maxD) maxD = d
+            }
+            if (maxD < 24) return
+        }
+        ambientSmooth = out
+        sink(out.toList(), pos)
+    }
+
+    fun process(raw: IntArray, rw: Int, rh: Int) {
+        val (px, w, h) = autoCrop(raw, rw, rh)
+        if (cfg.adaptiveAutoBright) {
+            var sum = 0f
+            var n = 0
+            var i = 0
+            while (i < px.size) {
+                val c = px[i]
+                sum += (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) / 255f
+                n++; i += 3
+            }
+            val lum = if (n > 0) sum / n else 0.5f
+            val f = (1f - (lum - 0.2f) / 0.6f * 0.5f).coerceIn(0.5f, 1f)
+            onBright(f)
+        }
+        if (cfg.adaptiveAmbient) {
+            val amb = Palette.ambient(px, w, h, 16, cfg.adaptiveStyle, cfg.adaptiveDarkCut)
+            if (amb != null) offerAmbient(amb.first, amb.second) else offerPalette(null)
+        } else {
+            offerPalette(Palette.extract(px, w, h, cfg.adaptiveCount, cfg.adaptiveStyle, cfg.adaptiveArea, cfg.adaptiveDarkCut))
+        }
+    }
+
+}
